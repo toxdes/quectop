@@ -1,0 +1,10 @@
+FROM scratch AS probe
+ARG TARGETARCH
+COPY --chmod=755 artifacts/linux_${TARGETARCH}/quectop /usr/bin/quectop
+COPY LICENSE /usr/share/licenses/quectop/LICENSE
+
+FROM scratch AS hub
+ARG TARGETARCH
+COPY --chmod=755 artifacts/linux_${TARGETARCH}/quectop-hub /usr/bin/quectop-hub
+COPY LICENSE /usr/share/licenses/quectop-hub/LICENSE
+COPY web/icons/LICENSE /usr/share/doc/quectop-hub/tabler-icons.LICENSE

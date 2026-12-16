@@ -20,7 +20,7 @@ HUB_SOURCES = hub/main.c hub/assets.S boot.c arm.c start.S $(CRYPTO_SOURCES)
 # Shared runtime helpers the hub does not call are dropped by --gc-sections.
 HUB_CFLAGS = $(CFLAGS) -Wno-unused-function
 
-.PHONY: all clean release release-packages
+.PHONY: all clean release release-binaries release-packages
 all: quectop quectop-hub
 
 .build/assets.h: Makefile scripts/assets.py $(wildcard web/*) $(wildcard web/icons/*)
@@ -47,8 +47,9 @@ release: quectop quectop-hub
 	done
 	tar -czf dist/quectop-$(TARGET).tar.gz -C dist quectop-$(TARGET)/quectop quectop-$(TARGET)/quectop-hub
 
-release-packages:
-	./yesb/build_all.py
-	mkdir -p dist/packages/hub/dist
-	cp VERSION packaging/hub/release.toml packaging/hub/PKGBUILD* dist/packages/hub/
-	cp dist/packages/quectop-hub[-_]* dist/packages/hub/dist/
+release-binaries:
+	docker buildx build --target downloads --platform linux/amd64,linux/arm64 \
+		--build-arg VERSION="$(VERSION)" --output type=local,dest=artifacts,platform-split=true .
+
+release-packages: release-binaries
+	uvx yesb@0.3.2 build

@@ -18,8 +18,3 @@
 !/vendor/monocypher/
 !/vendor/monocypher/*.c
 !/vendor/monocypher/*.h
-!/packaging/
-!/packaging/hub/
-!/packaging/hub/release.toml
-!/yesb/
-!/yesb/package.py

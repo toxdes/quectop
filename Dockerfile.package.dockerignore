@@ -1,0 +1,10 @@
+**
+!/LICENSE
+!/web/
+!/web/icons/
+!/web/icons/LICENSE
+!/artifacts/
+!/artifacts/linux_amd64/
+!/artifacts/linux_arm64/
+!/artifacts/linux_*/quectop
+!/artifacts/linux_*/quectop-hub

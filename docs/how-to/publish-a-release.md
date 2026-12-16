@@ -1,48 +1,29 @@
 # Publish a release
 
-You need Docker Buildx, uv, and Git. Publishing also needs the release bucket credentials, a GPG signing key for APT and RPM, and SSH access to the AUR.
+Use Docker Buildx with Linux amd64 and arm64 support, Git and uv.
 
-1. Update `VERSION` and add an entry to [the changelog](../../CHANGELOG.md). Record features and fixes. Commit the changes and push the matching tag with a `v` prefix, such as `v0.1.0`. The AUR stable source recipes build from that tag.
-2. Build from the tagged checkout. Use a Buildx builder that supports `linux/amd64` and `linux/arm64`.
+1. Update `VERSION`, both stable AUR recipes and [the changelog](../../CHANGELOG.md).
+2. Run the local checks below and merge the release PR into `main`.
+3. Push the matching signed `vX.Y.Z` tag on the merged commit. Never reuse an existing tag.
+4. Review the unsigned build and approve publication in the `ci-approval` environment.
 
-	```sh
-	git submodule update --init
-	make release-packages
-	(cd dist/packages && sha256sum -c SHA256SUMS)
-	```
+The [release workflow](../../.github/workflows/release.yml) publishes both packages
+to GitHub Releases, the download bucket, APT, RPM and AUR. A manual run on
+`main` validates unsigned packages without publishing. APT and RPM retain older
+versions in the bucket until the GitHub backfill is verified.
 
-3. Build the local APT and RPM repositories with `--dry-run`.
+## Local checks
 
-	```sh
-	./yesb/release_apt.py --dry-run
-	./yesb/release_apt.py --dry-run --project-root dist/packages/hub
-	./yesb/release_rpm.py --dry-run
-	./yesb/release_rpm.py --dry-run --project-root dist/packages/hub
-	```
+```sh
+uvx yesb@0.3.2 check
+make release-packages
+uvx yesb@0.3.2 lint
+(cd dist && sha256sum --check SHA256SUMS)
+```
 
-4. Publish the signed APT and RPM repositories to the shared packages host. Publish `quectop` before `quectop-hub` and run the publishers in sequence so each reads the current indexes. Pass a local credentials file using `--env PATH`. Set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL`, `AWS_BUCKET`, and `GPG_KEY_ID` in that file.
-
-	```sh
-	./yesb/release_apt.py --env PATH
-	./yesb/release_apt.py --env PATH --project-root dist/packages/hub
-	./yesb/release_rpm.py --env PATH
-	./yesb/release_rpm.py --env PATH --project-root dist/packages/hub
-	```
-
-5. For the first AUR release, publish all three variants of each package. Use an AUR account with SSH access. Yesb uploads the archives for the `-bin` recipes to the same location as the direct downloads.
-
-	```sh
-	./yesb/release_aur.py --env PATH --type all
-	./yesb/release_aur.py --env PATH --type all --project-root dist/packages/hub
-	```
-
-	For later releases, run the AUR commands with `--type source` and `--type bin`. Refresh the `-git` recipe with `--type git` when its packaging changes. Its users build the current `main` when they rebuild.
-
-6. Publish all four download archives and their checksum sidecars from the same build.
-
-	```sh
-	./yesb/release_direct.py --env PATH
-	```
+`make release-binaries` builds the probe and hub together for each architecture.
+`make release-packages` also packages those binaries using `Dockerfile.package`.
+For local install tests run `uvx yesb@0.3.2 serve apt` or `uvx yesb@0.3.2 serve rpm`.
 
 ## Package names
 
@@ -54,4 +35,4 @@ You need Docker Buildx, uv, and Git. Publishing also needs the release bucket cr
 
 For APT and RPM, install `quectop` on machines you want to monitor. Install `quectop-hub` on the dashboard machine. The package manager installs `quectop` as a dependency. On the AUR, any probe variant satisfies the hub dependency. For example, `yay -S quectop-bin quectop-hub-bin` installs both prebuilts.
 
-For direct downloads, use the `quectop_VERSION_ARCH.tar.gz` archive on probe machines. Download both archives on a machine that runs both programs. Extract the archives and install the binaries from `usr/bin` in the extracted directory. See [Run quectop at boot](run-at-boot.md) to configure the services.
+For direct downloads, use the `quectop_VERSION_linux_ARCH.tar.gz` archive on probe machines. Version 0.1.0 uses the older name without `linux_`. Download both archives on a machine that runs both programs. Extract the archives and install the binaries from `usr/bin` in the extracted directory. See [Run quectop at boot](run-at-boot.md) to configure the services.

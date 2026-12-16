@@ -8,3 +8,6 @@
 /.impeccable/hook.cache.json
 __pycache__/
 findings-*.md
+
+/.worktrees/
+/artifacts/
