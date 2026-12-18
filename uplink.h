@@ -7,7 +7,9 @@
  * tier. Each tier then backfills oldest-first from the local rings,
  * so an interrupted backfill resumes where it stopped. A tier still
  * backfilling ignores new buckets; its cursor reaches them. A hub name is
- * looked up again before every connect, without blocking sampling. */
+ * looked up again before every connect, without blocking sampling. Names try
+ * IPv4 first and switch family only when a lookup finds no address or a
+ * connection fails before streaming. */
 #define OUTBOX_BYTES 32768
 #define HUB_RETRY_MIN_NS 1000000000ULL
 #define HUB_RETRY_MAX_NS 60000000000ULL
@@ -20,7 +22,7 @@ enum { OWE_LIVE = 1, OWE_DISKS = 2 };
 static struct endpoint hub_endpoint;
 static char hub_name[HOST_NAME_TEXT]; /* empty: hub_endpoint is literal */
 static u32 hub_name_bytes, hub_nameserver, hub_publication_ms;
-static u8 hub_has_secret, hub_key_warning;
+static u8 hub_has_secret, hub_key_warning, hub_ipv6;
 static long hub_fd = -1;
 static u8 hub_state, hub_owed, hub_received;
 /* Noise message 2, then the sealed RESUME. */
@@ -43,7 +45,8 @@ static u8 device_key[KEY_BYTES]; /* zero without --key-file */
 
 /* The key file's "ID HEX" line sets both the host id and the key. */
 static void read_key_file(void) {
-  struct lines r = {.fd = openat(AT_CWD, key_file, RDONLY | NONBLOCK, 0)};
+  struct lines r = {
+      .fd = openat(AT_CWD, key_file, RDONLY | NONBLOCK | NOFOLLOW, 0)};
   check(r.fd, "cannot open --key-file");
   if (!private_file(r.fd))
     fail("--key-file must be a private regular file (mode 600)");
@@ -54,7 +57,7 @@ static void read_key_file(void) {
     id_bytes = 0;
   close_lines(&r);
   if (!id_bytes)
-    fail("--key-file needs an \"ID HEX\" line from quectop-hub --add-device");
+    fail("--key-file needs an \"ID HEX\" line from quectop-hub add");
   memcpy(host_id, id, id_bytes);
   host_id_bytes = (u8)id_bytes;
   for (u32 i = 0; i < KEY_BYTES; ++i)
@@ -112,9 +115,13 @@ static int outbox_frame(u8 type, const void *head, u32 head_bytes,
 }
 
 static void hub_disconnect(void) {
+  if (hub_state == HUB_STREAMING)
+    mark_ready(0);
   if (hub_fd >= 0)
     call4(N_close, hub_fd, 0, 0, 0);
   hub_fd = -1;
+  if (hub_name_bytes && hub_state >= HUB_CONNECTING && hub_state < HUB_STREAMING)
+    hub_ipv6 ^= 1;
   hub_state = HUB_IDLE;
   outbox_start = outbox_end = hub_received = 0;
   crypto_wipe(&hub_handshake, sizeof(hub_handshake));
@@ -124,27 +131,16 @@ static void hub_disconnect(void) {
   hub_backoff = hub_backoff * 2 < HUB_RETRY_MAX_NS ? hub_backoff * 2
                                                    : HUB_RETRY_MAX_NS;
 }
-/* "HOST:PORT", HOST being IPv4 or a name. */
 static int parse_hub(const char *s) {
-  u32 colon = (u32)length(s);
-  while (colon && s[colon - 1] != ':')
-    --colon;
-  if (!colon || !parse_port(s + colon, &hub_endpoint))
+  int name = parse_address(s, &hub_endpoint);
+  if (name < 0)
     return 0;
-  u32 bytes = colon - 1;
-  hub_endpoint.family = 2;
-  if (ipv4_word(s, bytes, hub_endpoint.address))
-    return 1;
-  if (bytes && s[bytes - 1] == '.')
-    --bytes;
-  if (!valid_hostname(s, bytes))
-    return 0;
-  memcpy(hub_name, s, bytes);
-  hub_name_bytes = bytes;
+  memcpy(hub_name, s, (u32)name);
+  hub_name_bytes = (u32)name;
   return 1;
 }
 static void hub_open(void) {
-  if (!hub_has_secret && hub_endpoint.address[0] != 127) {
+  if (!hub_has_secret && !loopback(&hub_endpoint)) {
     if (!hub_key_warning) {
       static const char message[] = PROGRAM_NAME ": --hub outside loopback needs a nonzero device key (--key-file)\n";
       call4(N_write, 2, (long)message, sizeof(message) - 1, 0);
@@ -154,7 +150,7 @@ static void hub_open(void) {
     return;
   }
   hub_key_warning = 0;
-  hub_fd = call4(N_socket, 2, SOCKET_STREAM, 0, 0);
+  hub_fd = call4(N_socket, hub_endpoint.family, SOCKET_STREAM, 0, 0);
   if (hub_fd < 0) {
     hub_disconnect();
     return;
@@ -167,14 +163,13 @@ static void hub_open(void) {
   u32 unacknowledged_ms = transport_timeout_ms(hub_publication_ms);
   call6(N_setsockopt, hub_fd, 6, 18, (long)&unacknowledged_ms,
         sizeof(unacknowledged_ms), 0);
+  hub_state = HUB_CONNECTING; /* an unreachable family fails here */
   long result = call4(N_connect, hub_fd, (long)&hub_endpoint,
-                      sizeof(hub_endpoint), 0);
+                      endpoint_bytes(&hub_endpoint), 0);
   if (result < 0 && result != -115) /* EINPROGRESS */
     hub_disconnect();
-  else {
-    hub_state = HUB_CONNECTING;
+  else
     hub_retry_at = clock_ns(1) + HUB_SETUP_NS;
-  }
 }
 /* The next lookup asks the next nameserver. */
 static void hub_resolve_failed(void) {
@@ -182,8 +177,11 @@ static void hub_resolve_failed(void) {
   hub_disconnect();
 }
 static void hub_connect(void) {
-  if (!hub_name_bytes || hosts_lookup(hub_name, hub_name_bytes,
-                                      hub_endpoint.address)) {
+  if (hub_name_bytes) {
+    memset(hub_endpoint.address, 0, sizeof(hub_endpoint.address));
+    hub_endpoint.family = hub_ipv6 ? IPV6 : 2;
+  }
+  if (!hub_name_bytes || hosts_lookup(hub_name, hub_name_bytes, &hub_endpoint)) {
     hub_open();
     return;
   }
@@ -195,10 +193,10 @@ static void hub_connect(void) {
     return;
   }
   u8 *query = outbox + DNS_PACKET_BYTES + 1;
-  u32 n = dns_query(query, query_id, hub_name, hub_name_bytes);
-  hub_fd = call4(N_socket, 2, SOCKET_DATAGRAM, 0, 0);
+  u32 n = dns_query(query, query_id, hub_name, hub_name_bytes, &hub_endpoint);
+  hub_fd = call4(N_socket, server.family, SOCKET_DATAGRAM, 0, 0);
   if (hub_fd < 0 ||
-      call4(N_connect, hub_fd, (long)&server, sizeof(server), 0) < 0 ||
+      call4(N_connect, hub_fd, (long)&server, endpoint_bytes(&server), 0) < 0 ||
       call6(N_send, hub_fd, (long)query, n, SEND_FLAGS, 0, 0) != (long)n) {
     hub_resolve_failed();
     return;
@@ -214,18 +212,24 @@ static void hub_resolved(void) {
     hub_resolve_failed();
     return;
   }
-  if (!dns_answer(outbox, (u32)n, outbox + DNS_PACKET_BYTES + 1,
-                  hub_name_bytes + 2, hub_endpoint.address))
+  int found = dns_answer(outbox, (u32)n, outbox + DNS_PACKET_BYTES + 1,
+                         hub_name_bytes + 2, &hub_endpoint);
+  if (!found)
     return;
+  if (found < 0) { /* the nameserver works; try the other family */
+    hub_ipv6 ^= 1;
+    hub_disconnect();
+    return;
+  }
   call4(N_close, hub_fd, 0, 0, 0);
   hub_fd = -1;
   hub_open();
 }
 /* Once connected: OPEN, then Noise message 1 carrying publish ms and hostname. */
-static void hub_greet(void) {
+static void hub_greet(const char *magic) {
   u8 *open = outbox + MESSAGE_HEADER, secret[NOISE_KEY];
   u32 open_bytes = 6 + host_id_bytes;
-  memcpy(open, "QTOP", 4);
+  memcpy(open, magic, 4);
   open[4] = PROTOCOL_VERSION;
   open[5] = host_id_bytes;
   memcpy(open + 6, host_id, host_id_bytes);
@@ -289,6 +293,7 @@ static void hub_resume(void) {
   }
   hub_owed = OWE_LIVE | OWE_DISKS;
   hub_state = HUB_STREAMING;
+  mark_ready(1);
   hub_backoff = HUB_RETRY_MIN_NS;
 }
 static void hub_receive(void) {
@@ -337,7 +342,7 @@ static int hub_backfill(void) {
         memcpy(record, pending + (slot - pending_first) * bytes, bytes);
       else
         positioned(t->fd, record, bytes, header_bytes + (u64)slot * bytes, 0);
-      if (load_le32(record) != start ||
+      if (record_start(record, t->width) != start ||
           load_le32(record + bytes - 4) != hash(record, bytes - 4))
         continue;
       frame_header(p, FRAME_RECORD, 1 + bytes);
@@ -409,14 +414,30 @@ static void check_uplink_layout(void) {
     read_key_file();
   else
     read_host_id();
-  if (!hub_has_secret && !hub_name_bytes && hub_endpoint.address[0] != 127)
+  if (!hub_has_secret && !hub_name_bytes && !loopback(&hub_endpoint))
     fail("--hub outside loopback needs a nonzero device key (--key-file)");
+}
+
+/* Handle shutdown only between samples, with the history buffer stable. */
+static int shutdown_fd = -1;
+static int monitor_wait(struct poll_entry *socket, u64 deadline) {
+  struct poll_entry events[2] = {{shutdown_fd, POLL_IN, 0}};
+  if (socket)
+    events[1] = *socket;
+  int n = wait_events(events, socket ? 2 : 1, deadline);
+  if (events[0].revents & POLL_IN) {
+    flush_pending();
+    finish(0);
+  }
+  if (socket)
+    socket->revents = events[1].revents;
+  return n;
 }
 
 /* Sleeps until the next sample, streaming to the hub meanwhile. */
 static void wait_for_sample(u64 deadline) {
   if (hub_state == HUB_OFF) {
-    sleep_until(deadline);
+    monitor_wait(0, deadline);
     return;
   }
   for (;;) {
@@ -427,7 +448,7 @@ static void wait_for_sample(u64 deadline) {
       if (now >= hub_retry_at)
         hub_connect();
       if (hub_state == HUB_IDLE) {
-        sleep_until(hub_retry_at < deadline ? hub_retry_at : deadline);
+        monitor_wait(0, hub_retry_at < deadline ? hub_retry_at : deadline);
         continue;
       }
     }
@@ -446,7 +467,7 @@ static void wait_for_sample(u64 deadline) {
     u64 wake = hub_state != HUB_STREAMING && hub_retry_at < deadline
                    ? hub_retry_at
                    : deadline;
-    if (wait_events(&e, 1, wake) <= 0)
+    if (monitor_wait(&e, wake) <= 0)
       continue;
     if (hub_state != HUB_STREAMING && clock_ns(1) >= hub_retry_at)
       continue;
@@ -462,7 +483,7 @@ static void wait_for_sample(u64 deadline) {
       continue;
     }
     if (hub_state == HUB_CONNECTING) {
-      hub_greet(); /* connected */
+      hub_greet("QTOP"); /* connected */
       continue;
     }
     if (e.revents & POLL_IN)

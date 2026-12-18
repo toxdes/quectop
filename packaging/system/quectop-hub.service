@@ -1,0 +1,20 @@
+[Unit]
+Description=quectop hub
+
+[Service]
+User=quectop-hub
+Group=quectop-hub
+StateDirectory=quectop-hub-managed
+StateDirectoryMode=0700
+CapabilityBoundingSet=
+ProtectSystem=full
+ReadWritePaths=-/etc/quectop-hub-managed/.devices
+ExecStart=/usr/bin/quectop-hub run --managed
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

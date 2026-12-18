@@ -8,3 +8,14 @@
 !/artifacts/linux_arm64/
 !/artifacts/linux_*/quectop
 !/artifacts/linux_*/quectop-hub
+!/packaging/
+!/packaging/system/
+!/packaging/system/*
+!/packaging/user/
+!/packaging/user/*
+!/packaging/sysusers.d/
+!/packaging/sysusers.d/*
+!/packaging/tmpfiles.d/
+!/packaging/tmpfiles.d/*
+!/packaging/openrc/
+!/packaging/openrc/*

@@ -7,6 +7,16 @@
 #undef entry
 #endif
 
+/* Detail mask of one encoded service entry, or 0 without details. */
+static const u8 *service_mask(const u8 *entry) {
+  const u8 *p = entry + 2 + entry[0];
+  for (u32 field = 0; field < 2; ++field)
+    if (entry[1] & (field ? SERVICE_HAS_UPTIME : SERVICE_HAS_MEMORY))
+      while (*p++ & 128) {
+      }
+  return entry[1] & SERVICE_HAS_DETAIL ? p : 0;
+}
+
 /* Read actual fixture files through the production syscall readers. */
 int main(int argc, char **argv) {
   if (argc != 2 && argc != 4)
@@ -34,12 +44,28 @@ int main(int argc, char **argv) {
   if ((row.flags & 7) != 2 || !(row.flags & 8) || row.memory != 987654 ||
       !(row.flags & 16) || !(row.flags & 128))
     fail("OpenRC state, cgroup memory and process uptime");
+  if (!row.cpu_valid || row.cpu_usec != 5000000)
+    fail("cgroup CPU usage");
   if (row.mapped_valid != 63 || row.mapped[0] != 1200 || row.mapped[1] != 900 ||
       row.mapped[2] != 600 || row.mapped[3] != 450 || row.mapped[4] != 300 ||
       row.mapped[5] != 150)
     fail("service process aggregation and deduplication");
   u8 encoded[512] = {0};
-  u32 encoded_bytes = encode_service(encoded, "worker", &row);
+  u32 encoded_bytes = encode_service(encoded, "worker", &row, 1, 125);
+  /* CPU use needs a previous reading of the same service. */
+  char *worker[] = {"worker"};
+  struct service_cpu previous = {0};
+  service_names = worker;
+  service_count = 1;
+  service_cpu = &previous;
+  u8 first[128] = {0}, second[128] = {0};
+  encode_services(first);
+  encode_services(second);
+  const u8 *first_mask = service_mask(first), *second_mask = service_mask(second);
+  if (!first_mask || (*first_mask & SERVICE_DETAIL_CPU) || !second_mask ||
+      !(*second_mask & SERVICE_DETAIL_CPU) || second_mask[1])
+    fail("service CPU starts after a baseline reading");
+  service_count = 0;
   row = (struct service_observation){0};
   observe_openrc("missing", &row);
   if (row.flags != 64 || row.mapped_valid)

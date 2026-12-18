@@ -59,7 +59,7 @@ def main() -> None:
             assert actual[3] <= actual[2] <= actual[1]
             assert actual[5] <= actual[4]
             assert (data / "abi.sparse").stat().st_size == (1 << 33) + 1234
-        print(f"{args.target}: {len(pairs)} division vectors; large files, filesystem layout, clocks, poll and mmap passed")
+        print(f"{args.target}: {len(pairs)} division vectors; managed settings and locks, large files, filesystem layout, clocks, poll and mmap passed")
 
 
 if __name__ == "__main__":

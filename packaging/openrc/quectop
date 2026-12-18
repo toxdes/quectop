@@ -1,0 +1,25 @@
+#!/sbin/openrc-run
+description="quectop probe"
+command="/usr/bin/quectop"
+command_args="run --managed"
+command_user="quectop-probe:quectop-probe"
+supervisor="supervise-daemon"
+respawn_delay=5
+extra_commands="prepare"
+umask 0077
+
+prepare() {
+    if ! id -u quectop-probe >/dev/null 2>&1; then
+        grep -q '^quectop-probe:' /etc/group || addgroup -S quectop-probe || return 1
+        adduser -S -D -H -s /sbin/nologin -G quectop-probe quectop-probe || return 1
+    fi
+    [ "$(id -u quectop-probe)" -gt 0 ] || return 1
+    mkdir /etc/quectop-managed || return 1
+    chgrp quectop-probe /etc/quectop-managed || return 1
+    chmod 0755 /etc/quectop-managed
+}
+
+start_pre() {
+    [ "$(id -u quectop-probe)" -gt 0 ] || return 1
+    checkpath --directory --mode 0700 --owner "$command_user" /var/lib/quectop-managed
+}

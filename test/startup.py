@@ -122,11 +122,11 @@ def check_replication(probe: Path, hub: Path, layouts: dict, page: int) -> None:
         keys.chmod(0o600)
         address = f"127.0.0.1:{first_port()}"
         data = root / "hub"
-        with running([hub, "--data-dir", data, "--keys", keys, "--probes", address]) as server:
-            with running([probe, "--data-dir", root / "probe", "--hub", address,
+        with running([hub, "run", "--data-dir", data, "--keys", keys, "--probes", address]) as server:
+            with running([probe, "run", "--data-dir", root / "probe", "--hub", address,
                           "--key-file", keys, "--interface", "lo", "--points", "16",
                           "--interval-ms", "100", "--publish-ms", "200"]) as client:
-                replica = data / "h" / "startup-fixture" / "live.v1.bin"
+                replica = data / "h" / "startup-fixture" / "live.v2.bin"
                 first = wait_live(server, replica)
                 generated, = struct.unpack_from("<Q", first, 24)
                 wait_live(server, replica, generated + 1)

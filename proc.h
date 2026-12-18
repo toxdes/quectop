@@ -1,6 +1,6 @@
 /* Bounded proc/sysfs input; streams share one scratch buffer. */
 static char input[4096];
-static long cpu_fd, mem_fd, net_fd, temp_fd, mounts_fd;
+static long cpu_fd, mem_fd, net_fd, temp_fd, mounts_fd, diskstats_fd = -1;
 /* cpu, memory, io: absent without kernel PSI support. */
 static long pressure_fd[3];
 

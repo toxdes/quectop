@@ -1,5 +1,6 @@
-/* Hub name lookup, the libc way minus plugins: /etc/hosts, then one A query
- * over UDP to a nameserver from /etc/resolv.conf. No search domains. */
+/* Hub name lookup, the libc way minus plugins: /etc/hosts, then one A or
+ * AAAA query over UDP to a nameserver from /etc/resolv.conf. No search
+ * domains. The caller picks the family through the endpoint. */
 #define HOST_NAME_TEXT 254 /* 253 + NUL */
 #define NAMESERVERS 3      /* resolv.conf's MAXNS */
 #define DNS_PORT 0x3500    /* 53, network byte order */
@@ -41,27 +42,85 @@ static int valid_hostname(const char *s, u32 bytes) {
   }
   return 1;
 }
+/* An IPv6 word: up to eight hex groups, one "::" at most. No zone or dotted
+ * IPv4 tail. Writes the address only when valid. */
+static int ipv6_word(const char *s, u32 bytes, u8 *address) {
+  u8 groups[16];
+  u32 n = 0, gap = 17, i = 0;
+  if (bytes > 1 && s[0] == ':' && s[1] == ':')
+    gap = 0, i = 2;
+  while (i < bytes) {
+    u32 value = 0, digits = 0;
+    int d;
+    while (i < bytes && digits < 5 && (d = hex_digit(s[i])) >= 0)
+      value = value << 4 | (u32)d, ++digits, ++i;
+    if (!digits || digits > 4 || n == 16)
+      return 0;
+    groups[n++] = (u8)(value >> 8);
+    groups[n++] = (u8)value;
+    if (i == bytes)
+      break;
+    if (s[i++] != ':' || i == bytes)
+      return 0;
+    if (s[i] == ':') {
+      if (gap < 17)
+        return 0;
+      gap = n;
+      ++i;
+    }
+  }
+  if (gap > 16 ? n != 16 : n > 14)
+    return 0;
+  if (gap > 16)
+    gap = n;
+  memset(address, 0, 16);
+  memcpy(address, groups, gap);
+  memcpy(address + 16 - (n - gap), groups + gap, n - gap);
+  return 1;
+}
+/* "HOST:PORT", HOST being a name, a.b.c.d or [IPv6]. Sets the port and a
+ * literal's address. Returns the name length without a trailing dot, 0 for a
+ * literal, or -1 when invalid. */
+static int parse_address(const char *s, struct endpoint *e) {
+  u32 host = (u32)length(s);
+  while (host && s[host - 1] != ':')
+    --host;
+  memset(e, 0, sizeof(*e));
+  if (!host-- || !parse_port(s + host + 1, e))
+    return -1;
+  e->family = 2;
+  if (host > 2 && s[0] == '[' && s[host - 1] == ']') {
+    e->family = IPV6;
+    return ipv6_word(s + 1, host - 2, e->address + 4) - 1;
+  }
+  if (ipv4_word(s, host, e->address))
+    return 0;
+  if (host && s[host - 1] == '.')
+    --host;
+  return valid_hostname(s, host) ? (int)host : -1;
+}
 
-static int hosts_lookup(const char *name, u32 bytes, u8 *address) {
+static int hosts_lookup(const char *name, u32 bytes, struct endpoint *e) {
   struct lines r = open_lines("/etc/hosts");
   const char *line, *w;
   u32 n, found = 0;
   while (!found && next_line(&r, &line, &n)) {
     u32 at = 0, w_bytes = word(line, n, &at, &w);
-    u8 candidate[4];
-    if (!ipv4_word(w, w_bytes, candidate))
+    u8 candidate[16];
+    if (!(e->family == IPV6 ? ipv6_word(w, w_bytes, candidate)
+                            : ipv4_word(w, w_bytes, candidate)))
       continue;
     while (!found && (w_bytes = word(line, n, &at, &w)))
       found = same_name(w, w_bytes, name, bytes);
     if (found)
-      memcpy(address, candidate, 4);
+      memcpy(ip_of(e), candidate, ip_bytes(e));
   }
   close_lines(&r);
   return (int)found;
 }
-/* The index-th IPv4 nameserver, wrapping; 127.0.0.1 when none is listed. */
+/* The index-th nameserver, wrapping; 127.0.0.1 when none is listed. */
 static void nameserver(u32 index, struct endpoint *e) {
-  u8 servers[NAMESERVERS][4] = {{127, 0, 0, 1}};
+  struct endpoint servers[NAMESERVERS];
   u32 count = 0;
   struct lines r = open_lines("/etc/resolv.conf");
   const char *line, *w;
@@ -70,18 +129,29 @@ static void nameserver(u32 index, struct endpoint *e) {
     u32 at = 0, w_bytes = word(line, n, &at, &w);
     if (same_name(w, w_bytes, "nameserver", 10)) {
       w_bytes = word(line, n, &at, &w);
-      count += (u32)ipv4_word(w, w_bytes, servers[count]);
+      struct endpoint *s = servers + count;
+      memset(s, 0, sizeof(*s));
+      s->family = IPV6;
+      if (ipv6_word(w, w_bytes, s->address + 4) ||
+          (s->family = 2, ipv4_word(w, w_bytes, s->address)))
+        ++count;
     }
   }
   close_lines(&r);
-  memset(e, 0, sizeof(*e));
-  e->family = 2;
+  if (!count) {
+    memset(servers, 0, sizeof(*servers));
+    servers->family = 2;
+    servers->address[0] = 127;
+    servers->address[3] = 1;
+  }
+  *e = servers[count ? index % count : 0];
   e->port = DNS_PORT;
-  memcpy(e->address, servers[count ? index % count : 0], 4);
 }
 
-/* An A/IN query with recursion desired; returns its length. */
-static u32 dns_query(u8 *out, u16 id, const char *name, u32 bytes) {
+static u8 dns_type(const struct endpoint *e) { return e->family == IPV6 ? 28 : 1; }
+/* An A or AAAA query, IN class, recursion desired; returns its length. */
+static u32 dns_query(u8 *out, u16 id, const char *name, u32 bytes,
+                     const struct endpoint *e) {
   static const u8 flags[10] = {1, 0, 0, 1}; /* RD; 1 question */
   out[0] = (u8)(id >> 8);
   out[1] = (u8)id;
@@ -98,6 +168,7 @@ static u32 dns_query(u8 *out, u16 id, const char *name, u32 bytes) {
   }
   static const u8 tail[5] = {0, 0, 1, 0, 1}; /* root, type A, class IN */
   memcpy(out + n, tail, sizeof(tail));
+  out[n + 2] = dns_type(e);
   return n + sizeof(tail);
 }
 /* Expands a wire name and returns the next offset, or zero on failure. */
@@ -144,18 +215,22 @@ static int dns_equal(const u8 *a, const u8 *b, u32 bytes) {
   return 1;
 }
 
+/* 1 with the address in e, -1 for a reply to this query without one, and 0
+ * for anything else, which the caller ignores. */
 static int dns_answer(const u8 *m, u32 bytes, const u8 *query,
-                      u32 query_name_bytes, u8 *address) {
+                      u32 query_name_bytes, struct endpoint *e) {
+  u8 want = dns_type(e);
   if (bytes < 12 || bytes > DNS_PACKET_BYTES || m[0] != query[0] ||
-      m[1] != query[1] || (m[2] & 0xfa) != 0x80 || (m[3] & 0x0f) ||
-      m[4] || m[5] != 1)
+      m[1] != query[1] || (m[2] & 0xfa) != 0x80 || m[4] || m[5] != 1)
     return 0;
   u8 wanted[DNS_NAME_BYTES], owner[DNS_NAME_BYTES];
   u32 wanted_bytes, first = dns_name(m, bytes, 12, wanted, &wanted_bytes);
   if (!first || first + 4 > bytes || wanted_bytes != query_name_bytes ||
       !dns_equal(wanted, query + 12, wanted_bytes) || m[first] ||
-      m[first + 1] != 1 || m[first + 2] || m[first + 3] != 1)
+      m[first + 1] != want || m[first + 2] || m[first + 3] != 1)
     return 0;
+  if (m[3] & 0x0f)
+    return -1;
   first += 4;
   /* Restart from the first answer for each alias, regardless of record order. */
   for (u32 depth = 0; depth <= 8; ++depth) {
@@ -172,8 +247,8 @@ static int dns_answer(const u8 *m, u32 bytes, const u8 *query,
       if (length > bytes - at)
         return 0;
       if (klass == 1 && owner_bytes == wanted_bytes && dns_equal(owner, wanted, owner_bytes)) {
-        if (type == 1 && length == 4) {
-          memcpy(address, m + at, 4);
+        if (type == want && length == ip_bytes(e)) {
+          memcpy(ip_of(e), m + at, length);
           return 1;
         }
         if (type == 5) {
@@ -185,7 +260,9 @@ static int dns_answer(const u8 *m, u32 bytes, const u8 *query,
       }
       at += length;
     }
-    if (!alias || dns_name(m, bytes, alias, wanted, &wanted_bytes) != alias_end)
+    if (!alias)
+      return -1;
+    if (dns_name(m, bytes, alias, wanted, &wanted_bytes) != alias_end)
       return 0;
   }
   return 0;

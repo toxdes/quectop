@@ -14,10 +14,14 @@ static char input[4096]; /* data directory path scratch */
 #include "../datadir.h"
 #include "../lines.h"
 #include "../auth.h"
+#include "../resolve.h"
 #include "../noise.h"
 #include "hosts.h"
+#include "registry.h"
 #include "keys.h"
 #include "intake.h"
+#include "../convert.h"
+#include "upgrade.h"
 #include "http.h"
 
 extern const u8 asset_style[], asset_style_end[], asset_app[], asset_app_end[],
@@ -57,23 +61,27 @@ static void install_assets(void) {
     fail("cannot publish dashboard revision");
 }
 
-/* Parses "a.b.c.d:port". */
+/* "a.b.c.d:port" or "[IPv6]:port". */
 static int parse_endpoint(const char *s, struct endpoint *e) {
-  memset(e, 0, sizeof(*e));
-  e->family = 2;
-  return parse_ipv4(&s, e->address) && *s++ == ':' && parse_port(s, e);
+  return !parse_address(s, e);
 }
 static long listen_on(const char *spec, const char *what, struct endpoint *at) {
   struct endpoint e;
   if (!parse_endpoint(spec, &e))
     fail(what);
+  long fd = call4(N_socket, e.family, SOCKET_STREAM, 0, 0);
+  if (fd == -97 && unspecified(&e)) { /* EAFNOSUPPORT: without IPv6, [::] is 0.0.0.0 */
+    e.family = 2;
+    fd = call4(N_socket, 2, SOCKET_STREAM, 0, 0);
+  }
+  check(fd, "cannot create socket");
   if (at)
     *at = e;
-  long fd = call4(N_socket, 2, SOCKET_STREAM, 0, 0);
-  check(fd, "cannot create socket");
-  int one = 1; /* SOL_SOCKET, SO_REUSEADDR: restart without TIME_WAIT delay */
+  int one = 1, zero = 0; /* SOL_SOCKET, SO_REUSEADDR: restart without TIME_WAIT delay */
   call6(N_setsockopt, fd, 1, 2, (long)&one, sizeof(one), 0);
-  check(call4(N_bind, fd, (long)&e, sizeof(e), 0), "cannot bind address");
+  if (e.family == IPV6) /* IPPROTO_IPV6, IPV6_V6ONLY off: [::] also takes IPv4 */
+    call6(N_setsockopt, fd, 41, 26, (long)&zero, sizeof(zero), 0);
+  check(call4(N_bind, fd, (long)&e, endpoint_bytes(&e), 0), "cannot bind address");
   check(call4(N_listen, fd, 64, 0, 0), "cannot listen");
   return fd;
 }
@@ -81,88 +89,66 @@ static long listen_on(const char *spec, const char *what, struct endpoint *at) {
 static void help(void) {
   static const char s[] =
       "quectop-hub " QUECTOP_VERSION ": receives data from quectop probes\n"
-      "Usage: quectop-hub [options]\n"
-      "       quectop-hub --add-device NAME [--keys FILE]\n"
-      "\n"
-      "Options:\n"
-      "  --probes IPV4:PORT  Address for probe connections\n"
+      "Usage: quectop-hub [status|up|down|set|run] [options]\n"
+      "       quectop-hub add NAME [--advertise HOST[:PORT]] [--quiet]\n"
+      "       quectop-hub admin enable|rotate|disable|private [--user]\n"
+      "       quectop-hub revoke NAME\n"
+      "  up starts the service at boot and now; down stops and disables it.\n"
+      "  set updates saved options. run stays in the foreground.\n"
+      "  Use --user for your user service. --advertise sets the shared address.\n"
+      "  Managed defaults: probes [::]:7070, HTTP 127.0.0.1:7080.\n"
+      "  Managed data: /var/lib/quectop-hub-managed/site. Use --http off to disable.\n"
+      "  up --keys /absolute/path imports a registry. add --quiet prints only the 10-minute token.\n"
+      "Foreground options and defaults:\n"
+      "  --probes IP:PORT    Address for probe connections, IPv6 as [::1]:7070\n"
       "                      (default: 127.0.0.1:7070)\n"
-      "  --http IPV4:PORT    Serve the data directory over HTTP (default: off)\n"
+      "  --http IP:PORT      Serve the data directory over HTTP (default: off)\n"
       "  --cors ORIGIN       Allow ORIGIN, or *, to read --http responses\n"
-      "  --keys FILE         Device keys file, required when --probes is not on\n"
-      "                      127.0.0.0/8 (default: $HOME/.config/quectop-hub/keys)\n"
-      "  --add-device NAME   Add a key for NAME to the keys file, print the key\n"
-      "                      line, and exit\n"
+      "  --keys FILE         Device keys file, required outside loopback\n"
+      "                      (default: $HOME/.config/quectop-hub/keys)\n"
       "  --data-dir DIR      Data directory, created if missing\n"
       "                      (default: $HOME/.local/state/quectop-hub)\n"
       "  -v, --version       Print the version and exit\n"
       "  --help              Print this help and exit\n"
       "\n"
       "Connections are encrypted. Device keys authenticate both ends.\n"
-      "The data directory is a static website. Serve it with --http or with any\n"
-      "static web server.\n";
+      "Serving the data directory directly bypasses dashboard sign-in.\n";
   write_all(1, s, sizeof(s) - 1);
 }
 
-void entry(long *stack) __attribute__((noreturn));
-void entry(long *stack) {
-  int argc = (int)stack[0];
-  char **argv = (char **)(stack + 1);
-  const char *probes_spec = "127.0.0.1:7070", *http_spec = 0, *directory = 0,
-             *keys = 0, *new_device = 0;
-  for (int i = 1; i < argc; ++i) {
-    const char *arg = argv[i];
-    if (equal(arg, "--help")) {
-      help();
-      finish(0);
-    }
-    if (equal(arg, "--version") || equal(arg, "-v")) {
-      static const char version[] = "quectop-hub " QUECTOP_VERSION "\n";
-      write_all(1, version, sizeof(version) - 1);
-      finish(0);
-    }
-    if (++i == argc)
-      fail("option requires a value; see --help");
-    if (equal(arg, "--probes"))
-      probes_spec = argv[i];
-    else if (equal(arg, "--http"))
-      http_spec = argv[i];
-    else if (equal(arg, "--cors"))
-      cors_origin = argv[i];
-    else if (equal(arg, "--keys"))
-      keys = argv[i];
-    else if (equal(arg, "--add-device"))
-      new_device = argv[i];
-    else if (equal(arg, "--data-dir"))
-      directory = argv[i];
-    else
-      fail("unknown option; see --help");
-  }
-  if (cors_origin && (!http_spec || !valid_origin(cors_origin)))
-    fail("--cors needs --http and one origin, such as https://example.com");
-  set_keys_path(keys, argv + argc + 1);
-  if (new_device) {
-    add_device(new_device);
-    finish(0);
-  }
-  data_fd = prepare_data_directory(&directory, argv + argc + 1);
+#define HUB_CLI 1
+#include "../cli.h"
+#include "devices.h"
+
+void entry(long *stack) { cli(stack); }
+
+static void run_monitor(const struct settings *o, char **env) {
+  const char *probes_spec = o->v[PROBES] ? o->v[PROBES] : "127.0.0.1:7070";
+  const char *http_spec = o->v[HTTP], *directory = o->v[DATA];
+  if (http_spec && equal(http_spec, "off"))
+    http_spec = 0;
+  cors_origin = o->v[CORS];
+  set_keys_path(o->v[KEY], env);
+  data_fd = prepare_data_directory(&directory, env);
   check(call4(N_flock, data_fd, 6, 0, 0),
         "another quectop-hub owns this data directory");
   install_assets();
   load_hosts();
+  upgrade_hosts();
   struct endpoint probes_at;
-  long probe_listener = listen_on(probes_spec, "--probes needs IPV4:PORT", &probes_at);
-  keys_required = probes_at.address[0] != 127;
-  long keys_fd = openat(AT_CWD, keys_path, RDONLY | NONBLOCK, 0);
+  long probe_listener =
+      listen_on(probes_spec, "--probes needs IPV4:PORT or [IPV6]:PORT", &probes_at);
+  probe_bind = probes_at;
+  keys_required = managed_fd >= 0 || !loopback(&probes_at);
+  long keys_fd = openat(AT_CWD, keys_path, RDONLY | NONBLOCK | NOFOLLOW, 0);
   if (keys_fd < 0 && keys_required)
-    fail("--probes beyond 127.0.0.1 needs device keys; add one with "
-         "--add-device NAME");
-  if (keys_fd >= 0 && !private_file(keys_fd))
+    fail("--probes outside loopback needs device keys; use --keys FILE");
+  if (keys_fd >= 0 && !(managed_fd >= 0 ? registry_private(keys_fd) : private_file(keys_fd)))
     fail(PRIVATE_KEYS_FILE);
   if (keys_fd >= 0)
     call4(N_close, keys_fd, 0, 0, 0);
   long http_listener =
-      http_spec ? listen_on(http_spec, "--http needs IPV4:PORT", 0) : -1;
+      http_spec ? listen_on(http_spec, "--http needs IPV4:PORT, [IPV6]:PORT or off", 0) : -1;
   for (u32 i = 0; i < MAX_PROBES; ++i)
     probes[i].fd = -1;
   for (u32 i = 0; i < MAX_CLIENTS; ++i) {
@@ -172,6 +158,7 @@ void entry(long *stack) {
 
   struct poll_entry entries[2 + MAX_PROBES + MAX_CLIENTS];
   void *owners[2 + MAX_PROBES + MAX_CLIENTS];
+  mark_ready(1);
   u32 scan_from = 0;
   for (;;) {
     u64 now = clock_ns(1), deadline = now + 3600000000000ULL;

@@ -36,6 +36,23 @@ void entry(long *stack) {
   call4(N_close, vectors, 0, 0, 0);
   directory_fd = openat(AT_CWD, argv[1], RDONLY | DIRECTORY, 0);
   check(directory_fd, "ABI test directory");
+  struct store st = {.dir = directory_fd, .owner = uid(), .user = 1};
+  lock_store(&st);
+  save(&st, "options", "test", 4, 1);
+  long config = stored(&st, "options", 1);
+  check(config, "managed file");
+  readiness(config, 0, 1, 1);
+  release_fd(stored(&st, "options", 1));
+  long pid = call6(A_clone, 17, 0, 0, 0, 0, 0);
+  check(pid, "lock observer");
+  if (!pid) {
+    long observer = stored(&st, "options", 1);
+    finish(ready(observer) || !readiness(observer, 1, 0, 1));
+  }
+  int status;
+  if (call4(A_wait, pid, (long)&status, 0, 0) != pid || status)
+    fail("managed lock byte range");
+  release_fd(config);
   long fd = openat(directory_fd, "abi.sparse", RDWR | CREATE | TRUNC, 0600);
   check(fd, "sparse offset test");
   const u64 bytes = (1ULL << 33) + 1234;

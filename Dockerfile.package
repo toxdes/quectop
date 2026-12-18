@@ -2,9 +2,30 @@ FROM scratch AS probe
 ARG TARGETARCH
 COPY --chmod=755 artifacts/linux_${TARGETARCH}/quectop /usr/bin/quectop
 COPY LICENSE /usr/share/licenses/quectop/LICENSE
+COPY packaging/system/quectop.service /usr/lib/systemd/system/quectop.service
+COPY packaging/user/quectop.service /usr/lib/systemd/user/quectop.service
+COPY packaging/sysusers.d/quectop.conf /usr/lib/sysusers.d/quectop.conf
+COPY packaging/tmpfiles.d/quectop.conf /usr/lib/tmpfiles.d/quectop.conf
 
 FROM scratch AS hub
 ARG TARGETARCH
 COPY --chmod=755 artifacts/linux_${TARGETARCH}/quectop-hub /usr/bin/quectop-hub
+COPY LICENSE /usr/share/licenses/quectop-hub/LICENSE
+COPY packaging/system/quectop-hub.service /usr/lib/systemd/system/quectop-hub.service
+COPY packaging/user/quectop-hub.service /usr/lib/systemd/user/quectop-hub.service
+COPY packaging/sysusers.d/quectop-hub.conf /usr/lib/sysusers.d/quectop-hub.conf
+COPY packaging/tmpfiles.d/quectop-hub.conf /usr/lib/tmpfiles.d/quectop-hub.conf
+COPY web/icons/LICENSE /usr/share/doc/quectop-hub/tabler-icons.LICENSE
+
+FROM scratch AS quectop-openrc
+ARG TARGETARCH
+COPY --chmod=755 artifacts/linux_${TARGETARCH}/quectop /usr/bin/quectop
+COPY --chmod=755 packaging/openrc/quectop /etc/init.d/quectop
+COPY LICENSE /usr/share/licenses/quectop/LICENSE
+
+FROM scratch AS quectop-hub-openrc
+ARG TARGETARCH
+COPY --chmod=755 artifacts/linux_${TARGETARCH}/quectop-hub /usr/bin/quectop-hub
+COPY --chmod=755 packaging/openrc/quectop-hub /etc/init.d/quectop-hub
 COPY LICENSE /usr/share/licenses/quectop-hub/LICENSE
 COPY web/icons/LICENSE /usr/share/doc/quectop-hub/tabler-icons.LICENSE

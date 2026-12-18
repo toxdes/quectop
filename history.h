@@ -4,13 +4,13 @@ struct accumulator {
   u64 *sum; /* followed by one u32 carry per network metric */
   u16 *low; /* low_count entries from memory_index */
   struct values high;
-  u32 *count, *peak, start;
+  u32 *count, *peak, start, samples;
 };
 struct tier {
   struct accumulator active;
   long fd;
   u32 width, record_bytes;
-  u8 offset_bits;
+  u8 offset_bits, single;
 };
 static struct tier tiers[TIERS];
 static u8 *wire, *live, *pending;
@@ -45,19 +45,24 @@ static void encode_bucket(const struct tier *tier, u8 *dest) {
   const struct accumulator *a = &tier->active;
   memset(dest, 0, tier->record_bytes);
   u32 position = 0;
-  put(dest, &position, a->start, 32);
+  put(dest, &position, a->start / tier->width, index_bits(tier->width));
   for (u32 k = 0; k < metrics; ++k)
     put(dest, &position, a->count[k] != 0, 1);
+  /* OOM kills keep the window total; every other metric its mean. */
   for (u32 k = 0; k < metrics; ++k) {
     u32 carry = k < small_count ? 0 : network_carries(a)[k - small_count];
-    u64 n = a->count[k] ? rounded_mean(a->sum[k], carry, a->count[k]) : 0;
-    put(dest, &position, k < small_count ? n : network_pack(n), value_width(k));
+    u64 n = !a->count[k]       ? 0
+            : k == oom_index   ? a->sum[k]
+                               : rounded_mean(a->sum[k], carry, a->count[k]);
+    put(dest, &position, pack_metric(k, n), value_width(k));
   }
-  for (u32 k = memory_index; k < small_count; ++k)
-    put(dest, &position, a->low[k - memory_index], value_width(k));
-  pack_values(dest, &position, &a->high);
-  for (u32 k = 0; k < metrics; ++k)
-    put(dest, &position, a->peak[k], tier->offset_bits);
+  if (!tier->single) {
+    for (u32 k = memory_index; k < small_count; ++k)
+      put(dest, &position, a->low[k - memory_index], value_width(k));
+    pack_values(dest, &position, &a->high);
+    for (u32 k = 0; k < metrics; ++k)
+      put(dest, &position, a->peak[k], tier->offset_bits);
+  }
   store_le32(dest + tier->record_bytes - 4,
              hash(dest, tier->record_bytes - 4));
 }
@@ -106,31 +111,38 @@ static void reset_accumulator(struct accumulator *a) {
   memset(a->peak, 0, metrics * sizeof(*a->peak));
   memset(a->low, 0, low_count * sizeof(u16));
   memset(a->high.small, 0, small_count * sizeof(u16));
-  memset(a->high.net, 0, (unsigned long)interface_count * 2 * sizeof(u64));
-  a->start = 0;
+  memset(a->high.net, 0, (unsigned long)rate_count * sizeof(u64));
+  a->start = a->samples = 0;
 }
 static void update_tiers(void) {
   for (u32 i = 0; i < TIERS; ++i) {
     struct tier *t = &tiers[i];
     struct accumulator *a = &t->active;
     u32 start = latest.sec / t->width * t->width;
+    /* A late sample can share a single-sample window with the next one. The
+     * window it was scheduled for is then empty, so it moves back there. */
+    if (t->single && a->samples && start == a->start && start > newest[i] + t->width &&
+        may_store(i, start - t->width))
+      a->start = start - t->width;
     if (a->start && start != a->start) {
       if (may_store(i, a->start))
         store_bucket(i);
       reset_accumulator(a);
     }
     a->start = start;
-    for (u32 k = memory_index; k < small_count; ++k) {
-      u16 v = latest.value.small[k], *low = &a->low[k - memory_index];
-      if (is_valid(k) && (!a->count[k] || v < *low))
-        *low = v;
-    }
+    ++a->samples;
+    if (!t->single)
+      for (u32 k = memory_index; k < small_count; ++k) {
+        u16 v = latest.value.small[k], *low = &a->low[k - memory_index];
+        if (is_valid(k) && (!a->count[k] || v < *low))
+          *low = v;
+      }
     for (u32 k = 0; k < metrics; ++k)
       if (is_valid(k) && a->count[k] != 0xffffffffU) {
         u64 v = value_get(&latest.value, k);
-        if (!a->count[k] || v > value_get(&a->high, k)) {
+        if (!t->single && (!a->count[k] || v > value_get(&a->high, k))) {
           value_set(&a->high, k, v);
-          a->peak[k] = latest.sec - start;
+          a->peak[k] = (latest.sec - start) / peak_seconds;
         }
         /* A u16 metric cannot overflow a u64 sum with a u32 sample count. */
         if ((a->sum[k] += v) < v)
@@ -154,18 +166,19 @@ static void publish_live(void) {
   store_le32(live + 52, core_count);
   store_le32(live + 56, id_bits);
   store_le32(live + 60, metrics);
-  store_le32(live + 104, pending_count);
-  store_le32(live + 108, interface_count);
-  store_le64(live + 112, swap_kib);
-  store_le32(live + 120, frequency_count);
-  store_le32(live + 124, frequency_bits);
-  store_le32(live + 128, metadata_bytes);
-  store_le32(live + 132, service_count);
-  store_le64(live + 136, disks_generated_ms);
   for (u32 i = 0; i < TIERS; ++i) {
     store_le32(live + 64 + 4 * i, tiers[i].width);
-    store_le32(live + 84 + 4 * i, committed[i]);
+    store_le32(live + 92 + 4 * i, committed[i]);
   }
+  store_le32(live + 120, pending_count);
+  store_le16(live + 124, (u16)interface_count);
+  store_le16(live + 126, (u16)drive_count);
+  store_le64(live + 128, swap_kib);
+  store_le32(live + 136, frequency_count);
+  store_le32(live + 140, frequency_bits);
+  store_le32(live + 144, metadata_bytes);
+  store_le32(live + 148, service_count);
+  store_le64(live + 152, disks_generated_ms);
   memcpy(live + LIVE_HEADER_BYTES, id_wire, metadata_bytes);
   u32 bytes = LIVE_HEADER_BYTES + metadata_bytes, bit = 0;
   for (u32 k = 0; k < metrics; ++k)
@@ -203,7 +216,7 @@ static u32 newest_stored(const struct tier *t) {
                header_bytes + (u64)slot * t->record_bytes, 0);
     for (u32 j = 0; j < n; ++j) {
       const u8 *r = live + (unsigned long)j * t->record_bytes;
-      u32 start = load_le32(r);
+      u32 start = record_start(r, t->width);
       if (start > found && start / t->width % (points - 1) == slot + j &&
           load_le32(r + t->record_bytes - 4) == hash(r, t->record_bytes - 4))
         found = start;
@@ -223,24 +236,11 @@ static void read_host_name(void) {
 static void open_history(void) {
   for (int i = 0; i < TIERS; ++i) {
     struct tier *t = &tiers[i];
-    u8 expected[HEADER_BYTES] = {0};
-    memcpy(expected, "QUECTOPH", 8);
-    store_le32(expected + 8, QUECTOP_SCHEMA_VERSION);
-    store_le32(expected + 12, points);
-    store_le32(expected + 16, spans[i]);
-    store_le32(expected + 20, t->width);
-    store_le32(expected + 24, interval);
-    store_le32(expected + 28, t->record_bytes);
-    store_le32(expected + 32, (u32)i);
-    store_le32(expected + 36, core_count);
-    store_le32(expected + 40, metrics);
-    store_le32(expected + 44, header_bytes);
-    store_le32(expected + 48, id_bits);
-    store_le32(expected + 52, interface_count);
-    store_le16(expected + 56, (u16)frequency_count);
-    expected[58] = (u8)frequency_bits;
-    store_le32(expected + 60,
-               hash_more(hash(expected, HEADER_BYTES - 4), id_wire, metadata_bytes));
+    u8 expected[HEADER_BYTES];
+    const struct shape shape = {core_count, frequency_count, frequency_bits,
+                                interface_count, drive_count};
+    history_header(expected, (u32)i, points, interval, t->record_bytes, &shape,
+                   id_bits, id_wire, metadata_bytes);
     t->fd = openat(directory_fd, filenames[i], RDWR | CREATE | NOFOLLOW, 0644);
     check(t->fd, "cannot open history ring");
     i64 size = seek_file(t->fd, 0, 2);

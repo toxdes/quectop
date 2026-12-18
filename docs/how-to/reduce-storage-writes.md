@@ -1,6 +1,6 @@
 # Reduce storage writes
 
-The probe replaces `live.v1.bin` every 30 s by default. On SD cards, eMMC, and other flash storage, put that file in RAM to save wear. History files stay on disk.
+The probe replaces `live.v2.bin` every 30 s by default. On SD cards, eMMC, and other flash storage, put that file in RAM to save wear. History files stay on disk.
 
 ## Use a RAM directory
 
@@ -23,10 +23,10 @@ The probe replaces `live.v1.bin` every 30 s by default. On SD cards, eMMC, and o
 3. Add `--live-dir` to the probe:
 
 	```sh
-	quectop --data-dir /var/lib/quectop --live-dir /run/quectop
+	sudo quectop set --live-dir /run/quectop
 	```
 
-The probe writes `live.v1.bin` and `disks.v1.bin` to `/run/quectop`. `--live-dir` must exist when the probe starts.
+The probe writes `live.v2.bin` and `disks.v2.bin` to `/run/quectop`. `--live-dir` must exist when the probe starts.
 
 ## Reduce the write frequency
 
@@ -38,4 +38,4 @@ These options also reduce writes, at the cost of resolution:
 | `--interval-ms 10000` | Sample every 10 s. Changing it needs a new data directory. |
 | `--points 500` | Keep half as many windows in each range. Changing it needs a new data directory. |
 
-The 1h history batches its writes in about 1 KiB blocks, at most once a minute. The longer histories write once for each window. A small logical write can still cause a larger physical write on the storage.
+The probe writes pending 1h records every minute. It writes sooner if the buffer fills, the next record goes to a different part of the file or the probe shuts down. Longer histories write once per window.

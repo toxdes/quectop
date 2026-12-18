@@ -14,18 +14,19 @@ const ids=[...html.matchAll(/id="([^"]+)"/g)].map(m=>m[1]);
 let strokes=0,failNext=false,failHosts=false,failStorage=false,wrongLength='',timer;
 const frames=[],noop=()=>{},context2d=new Proxy({},{get:(_,key)=>key==='stroke'?()=>strokes++:key==='measureText'?value=>({width:String(value).length*8.4}):noop,set:()=>true});
 // A minimal element: real child lists, listeners and attributes.
-const node=()=>({value:'',dataset:{},style:{setProperty:noop},textContent:'',className:'',children:[],listeners:{},attributes:{},offsetWidth:210,offsetHeight:180,
+const node=()=>{const e={value:'',dataset:{},style:{setProperty:noop},textContent:'',className:'',children:[],listeners:{},attributes:{},offsetWidth:210,offsetHeight:180,
   classList:{add:noop,remove:noop,toggle:noop},focus(){document.activeElement=this;},setPointerCapture:noop,
   addEventListener(name,fn){this.listeners[name]=fn;},removeEventListener:noop,setAttribute(name,value){this.attributes[name]=value;},
   replaceChildren(...children){this.children=children;},append(...children){this.children=this.children.concat(children);},prepend(...children){this.children=children.concat(this.children);},
-  getBoundingClientRect:()=>({width:400,height:220,left:0,top:0}),getContext:()=>context2d});
+  getBoundingClientRect:()=>({width:400,height:220,left:0,top:0}),getContext:()=>context2d};
+  e.classList.contains=name=>e.className.split(' ').includes(name);return e;};
 const nodes=Object.fromEntries(ids.map(id=>[id,node()])),requests=[],hostRequests=[],windowListeners={},stored={};
 const location={search:''};
 let hostsText='fixture\t1\tfixture-host\nother\t0\tother-host\n';
 nodes.range.value='1';
 const document={hidden:false,documentElement:node(),listeners:{},createElement:node,getElementById(id){if(!nodes[id])throw Error('Missing element '+id);return nodes[id];},addEventListener(name,fn){this.listeners[name]=fn;}};
 class Option{constructor(text,value){Object.assign(this,node(),{textContent:text,value});}}
-const context=vm.createContext({document,console,location,Option,URLSearchParams,addEventListener(name,fn){windowListeners[name]=fn;},DataView,Uint8Array,Date,Math,Number,Error,Promise,AbortSignal,AbortController,TextDecoder,
+const context=vm.createContext({document,console,location,Option,performance,URLSearchParams,addEventListener(name,fn){windowListeners[name]=fn;},DataView,Uint8Array,Date,Math,Number,Error,Promise,AbortSignal,AbortController,TextDecoder,TextEncoder,
   history:{replaceState(_,__,url){location.search=url;}},navigator:{clipboard:{writeText:async()=>{}}},confirm:()=>true,
   devicePixelRatio:1,getComputedStyle:()=>({getPropertyValue:()=> '#567890'}),
   requestAnimationFrame(fn){frames.push(fn);return 1;},clearTimeout(){timer=null;},setTimeout(fn){timer=fn;return 1;},
@@ -56,14 +57,26 @@ async function main(){
   assert(appScript&&/\bdefer\b/.test(appScript[1])&&!/\btype=/.test(appScript[1]),'classic deferred application script');
   const start=()=>vm.runInContext('(()=>{'+source+'\n})()',context);
   start();await settle();
-  assert(nodes.status.textContent.startsWith('uptime: '),'initial data load: '+nodes.status.title);
-  assert(strokes>30,'all seven graphs drawn');
+  assert(/^hostname: .+ - uptime: .+ - connected$/.test(nodes.status.textContent),'initial data load: '+nodes.status.title);
+  assert(strokes>30,'all eleven graphs drawn');
   assert(hostRequests.every(name=>name.startsWith('h/fixture/')),'data comes from the connected host');
   assert(location.search==='?host=fixture','the device view is kept in the URL');
   const devices=nodes.views.children[0].children;
-  assert(devices.length===2&&devices[1].textContent==='other-host (offline)','view picker lists hub hosts');
-  assert(part(tile('cpu'),'graph-dots').children.length===3&&part(tile('pressure'),'graph-dots').children.length===3,'iowait and pressure series');
-  assert(nodes.host.textContent&&document.title===nodes.host.textContent+' · quectop','host name identifies the device');
+  assert(devices.length===2&&devices[1].textContent==='other (offline)','view picker lists hub hosts');
+  assert(part(tile('cpu'),'graph-dots').children.length===4&&part(tile('pressure'),'graph-dots').children.length===3,'iowait, steal and pressure series');
+  assert(part(tile('busy'),'graph-dots').children.length===1&&part(tile('io'),'legend-head').children[0].children[0]==='sda -','tracked disk charts');
+  assert(part(tile('io'),'chart-control').hidden,'one disk needs no disk switch');
+  const latency=part(tile('latency'),'plot').children[0].attributes['aria-label'];
+  assert(part(tile('latency'),'graph-dots').children.length===1&&latency.endsWith('Latest: sda 5 ms'),'disk latency chart: '+latency);
+  assert(part(tile('swapio'),'graph-dots').children.length===1&&part(tile('swapio'),'unit').textContent==='(M/s)','swap activity chart');
+  assert(!tile('oom'),'OOM kills is not in the default device layout');
+  nodes.edit.listeners.click();await settle();
+  const [,oomMetric,addOom]=nodes.tiles.children.at(-1).children;oomMetric.value='oom';addOom.listeners.click();await settle();await poll();
+  const kills=part(tile('oom'),'value').textContent;
+  assert(/^[1-9][0-9]*\+?$/.test(kills)&&part(tile('oom'),'tile-sub').textContent.startsWith('latest '),'OOM kills over the shown range: '+kills);
+  part(tile('oom'),'tile-remove').listeners.click();await settle();nodes.edit.listeners.click();await settle();
+  assert(!tile('oom')&&nodes.edit.attributes['aria-pressed']==='false','device layout back to the default');
+  assert(nodes.host.textContent&&document.title===nodes.host.textContent+' - quectop','host name identifies the device');
   const overall=part(tile('usage'),'value').textContent;
   assert(overall.endsWith('%'),'whole-machine summary');
   if(process.env.QUECTOP_TEST_EXPECT_OVERALL)assert(overall===process.env.QUECTOP_TEST_EXPECT_OVERALL,'weighted overall counter');
@@ -77,22 +90,23 @@ async function main(){
     assert(!services.hidden&&rows.children.length===1,'service table shown');
     mode.value='pss';mode.listeners.change();
     assert(heading.textContent==='PSS','PSS heading');
-    assert(rows.children[0].children[1].textContent!=='—','PSS value');
+    assert(rows.children[0].children[1].textContent!=='-','PSS value');
     assert(rows.children[0].children[0].children[1].children[1].children.length===14,'memory breakdown fields');
     mode.value='rss';mode.listeners.change();
     assert(heading.textContent==='RSS','RSS selector');
     mode.value='memory';mode.listeners.change();
     assert(rows.children[0].children[1].title.includes('cgroup'),'cgroup semantics');
-    assert(rows.children[0].children[2].title.includes('main service process'),'OpenRC uptime semantics');
+    assert(rows.children[0].children[2].textContent==='12.5%','service CPU share');
+    assert(rows.children[0].children[3].title.includes('main service process'),'OpenRC uptime semantics');
   }else assert(services.hidden,'device view hides an empty service tile');
-  assert(part(tile('temp'),'value').textContent.endsWith('°C'),'temperature summary');
-  assert(requests.filter(x=>x==='1d.v1.bin').length===1,'initial selected history');
-  await poll();assert(requests.filter(x=>x==='1d.v1.bin').length===1,'reuse completed windows');
+  assert(part(tile('temp'),'value').textContent.endsWith('C'),'temperature summary');
+  assert(requests.filter(x=>x==='1d.v2.bin').length===1,'initial selected history');
+  await poll();assert(requests.filter(x=>x==='1d.v2.bin').length===1,'reuse completed windows');
   failNext=true;await select(4);
   assert(nodes.range.value==='1'&&nodes.status.dataset.state==='error','failed range change restores selection');
-  for(const [index,file] of [[0,'1h.v1.bin'],[2,'7d.v1.bin'],[3,'30d.v1.bin'],[4,'90d.v1.bin']]){
+  for(const [index,file] of [[0,'1h.v2.bin'],[2,'7d.v2.bin'],[3,'30d.v2.bin'],[5,'180d.v2.bin'],[6,'365d.v2.bin'],[4,'90d.v2.bin']]){
     await select(index);assert(requests.includes(file),'range '+file);
-    const match=nodes.detail.textContent.match(/· (\d+) windows/);
+    const match=nodes.detail.textContent.match(/- (\d+) windows/);
     assert(match&&Number(match[1])<=1000,'point budget');
   }
   const coreTile=tile('cores'),canvas=part(coreTile,'plot').children[0],tooltip=part(coreTile,'graph-tip'),details=part(coreTile,'sr');
@@ -106,16 +120,32 @@ async function main(){
   canvas.listeners.focus();canvas.listeners.keydown({key:'Home',preventDefault:noop});await settle();const oldest=details.textContent;
   canvas.listeners.keydown({key:'End',preventDefault:noop});await settle();assert(oldest!==details.textContent,'keyboard history navigation');canvas.listeners.blur();
   nodes.theme.listeners.click();await settle();assert(document.documentElement.dataset.theme==='dark','theme switch');
-  assert(nodes.status.dataset.state==='ok'&&nodes.status.textContent.endsWith(' · connected'),'connected device: '+nodes.status.textContent);
+  assert(nodes.status.dataset.state==='ok'&&nodes.status.textContent.endsWith(' - connected'),'connected device: '+nodes.status.textContent);
   hostsText='fixture\t0\tfixture-host\nother\t0\tother-host\n';await poll();
-  assert(nodes.status.dataset.state==='error'&&nodes.status.textContent.endsWith(' · offline'),'hub reports the device offline: '+nodes.status.textContent);
-  assert(nodes.views.children[0].children[0].textContent==='fixture-host (offline)','view picker follows hosts.txt');
+  assert(nodes.status.dataset.state==='error'&&nodes.status.textContent.endsWith(' - offline'),'hub reports the device offline: '+nodes.status.textContent);
+  assert(nodes.views.children[0].children[0].textContent==='fixture (offline)','view picker follows hosts.txt');
   hostsText='fixture\t1\tfixture-host\nother\t0\tother-host\n';await poll();
   assert(nodes.status.dataset.state==='ok','device reconnects');
   const previous=part(tile('usage'),'value').textContent;failNext=true;await poll();assert(nodes.status.dataset.state==='error','failed refresh state');
   assert(part(tile('usage'),'value').textContent===previous,'retain last good measurements');
   await poll();
-  // Boards: a new board opens in edit mode; added tiles and the name reach the URL and storage.
+  // A device page edits like a board of that device's tiles; the default layout stores nothing.
+  assert(!nodes.edit.hidden&&nodes.edit.attributes['aria-label']==='Edit layout','device page is editable');
+  const reorder=async key=>{nodes.edit.listeners.click();await settle();part(tile('usage'),'tile-drag').listeners.keydown({key,preventDefault:noop});nodes.edit.listeners.click();await settle();};
+  nodes.edit.listeners.click();await settle();
+  const own=nodes.tiles.children.at(-1).children[0];
+  assert(own.hidden&&own.children.length===1&&own.value==='fixture'&&nodes['board-name'].hidden,'device page adds tiles only from its device');
+  nodes.edit.listeners.click();await settle();
+  await reorder('ArrowRight');
+  assert(JSON.parse(stored['quectop-layouts']).fixture.slice(0,2).join()==='time,usage'&&nodes.tiles.children[1].dataset.metric==='usage'&&location.search==='?host=fixture','device layout saved');
+  await reorder('ArrowLeft');
+  assert(stored['quectop-layouts']==='{}'&&nodes.tiles.children[0].dataset.metric==='usage','default device layout');
+  // Boards: Cancel on a new board returns to the view it came from.
+  await view('new');
+  assert(!nodes['cancel-edit'].hidden,'cancel shown while editing');
+  nodes['cancel-edit'].listeners.click();await settle();
+  assert(nodes.views.value==='h:fixture'&&nodes['cancel-edit'].hidden&&nodes.edit.attributes['aria-pressed']==='false'&&!stored['quectop-boards'],'cancel discards a new board');
+  // A new board opens in edit mode; added tiles and the name reach the URL and storage.
   await view('new');
   assert(nodes.host.textContent==='board1'&&!nodes['board-name'].hidden&&nodes.edit.attributes['aria-pressed']==='true','new board in edit mode');
   nodes['board-name'].value='Edge';
@@ -132,7 +162,7 @@ async function main(){
   assert(last().children.length===4,'Add tile reopens the form');
   assert(nodes['board-name'].value==='Edge','tile changes and form toggles preserve the draft name');
   await poll();
-  assert(part(tile('usage'),'value').textContent.endsWith('%')&&part(tile('usage'),'tile-host').textContent==='fixture-host','board tile names its device');
+  assert(part(tile('usage'),'value').textContent.endsWith('%')&&part(tile('usage'),'tile-host').textContent==='fixture','board tile names its device');
   failStorage=true;nodes.edit.listeners.click();await poll();
   assert(!stored['quectop-boards']&&nodes.views.value==='b:-1'&&!nodes['board-name'].hidden,'failed save keeps the board unsaved and editable');
   assert(nodes.status.textContent.includes('Could not save')&&location.search.startsWith('?board=Edge&'),'failed save keeps a shareable draft and reports the failure');
@@ -149,11 +179,11 @@ async function main(){
   failNext=true;await poll();
   assert(nodes.status.textContent.includes('refresh failed')&&nodes.status.textContent.includes('showing last data'),'board status follows a failed device refresh');
   await poll();
-  const historyRequests=requests.filter(x=>x==='90d.v1.bin').length;
+  const historyRequests=requests.filter(x=>x==='90d.v2.bin').length;
   await view('h:other');assert(location.search==='?host=other','device choice is kept in the URL');
   await view('b:0');
-  assert(requests.filter(x=>x==='90d.v1.bin').length===historyRequests+1,'leaving a host releases its cached history');
-  wrongLength='1d.v1.bin';await select(1);
+  assert(requests.filter(x=>x==='90d.v2.bin').length===historyRequests+1,'leaving a host releases its cached history');
+  wrongLength='1d.v2.bin';await select(1);
   assert(nodes.range.value==='4'&&nodes.status.title.includes('unexpected length'),'overlong streamed history rejected');
   wrongLength='';await poll();
   document.hidden=true;const count=requests.length;document.listeners.visibilitychange();await settle();assert(requests.length===count,'hidden tab skips fetch');
@@ -171,6 +201,122 @@ async function main(){
   assert(JSON.parse(stored['quectop-boards']).length===2,'delete retry removes the saved board');
   await view('b:1');
   assert(nodes.tiles.children.length===1&&tile('temp'),'valid entries survive malformed saved tiles');
-  console.log('Application: seven graphs, five ranges and dynamic cores, cache, view picker, boards, pointer/keyboard details, theme, refresh errors and hidden tabs passed ('+assets+')');
+  const priorFetch=context.fetch;
+  let shared=new Uint8Array(),role='admin',copied='',viewerMode='off';
+  context.navigator.clipboard.writeText=async text=>{copied=text;};
+  context.fetch=async(name,options)=>{
+    if(name==='hosts.txt')return new Response(hostsText,{headers:{'X-Quectop-Role':role}});
+    if(name==='/admin/renew'||name==='/admin/add'){
+      assert(['192.0.2.10:7071','[2001:db8::1]:7071'].includes(options.headers['X-Endpoint']),'submit the entered address');
+      return new Response('qt2_'+options.headers['X-Endpoint']+'/'+options.headers['X-Device']+'/test');
+    }
+    if(name==='/admin/viewer'||name==='/admin/viewer/disable'){
+      if(options.method==='POST')viewerMode=name.endsWith('disable')?'off':options.headers['X-Quectop-Key']?'on':'open';
+      return new Response(viewerMode);
+    }
+    if(name==='/admin/address')return new Response('192.0.2.10:7071');
+    if(name==='/admin/devices')return new Response('fixture\n!new-probe\n');
+    if(name==='/boards.bin'){
+      if(options.method==='POST'){
+        shared=options.body.slice();shared[0]++;
+        return new Response('');
+      }
+      return new Response(shared);
+    }
+    return priorFetch(name,options);
+  };
+  location.search='';start();await settle();
+  assert(!nodes['open-settings'].hidden&&nodes.account.textContent==='Sign out','admin controls');
+  nodes.settings.showModal=()=>{nodes.settings.open=true;};
+  nodes['open-settings'].onclick();await settle();
+  assert(nodes.endpoint.value==='192.0.2.10:7071','use hub suggestion through localhost');
+  assert(nodes['device-count'].textContent==='1 of 3 connected','device summary');
+  // Rows: grip, name, status, actions. Children of generated elements are their text.
+  const rowOf=(list,key)=>nodes[list].children.find(r=>r.dataset?.key===key);
+  const device=id=>rowOf('device-list','d:'+id);
+  const state=id=>device(id).children[2].children[0];
+  const actions=item=>item.children[3].children.map(b=>b.children[0]);
+  const act=(item,label)=>item.children[3].children.find(b=>b.children[0]===label);
+  assert(state('fixture')==='Connected'&&state('new-probe')==='Pending'&&state('other')==='History only','device states');
+  assert(actions(device('other')).join()==='Rename','history has no credential controls');
+  assert(actions(device('new-probe')).join()==='New command,Rename,Revoke','pending device actions');
+  await act(device('new-probe'),'New command').onclick();
+  assert(!nodes.enroll.hidden&&nodes['enroll-form'].hidden&&!nodes.issued.hidden,'new command without another form');
+  assert(nodes['target-id'].textContent==='new-probe'&&nodes['open-device'].hidden,'waiting for connection');
+  assert(/<div class="cmd"><code id="credential"><\/code><button type="button" id="copy">/.test(html),'copy and command share a block');
+  await nodes.copy.onclick();
+  assert(nodes.copy.textContent==='Copied'&&copied===nodes.credential.textContent&&copied==='sudo quectop up --token qt2_192.0.2.10:7071/new-probe/test','copy entire command');
+  nodes['enroll-cancel'].onclick();
+  assert(nodes.enroll.hidden&&!nodes['add-device'].hidden,'cancel enrollment');
+  nodes['add-device'].onclick();
+  assert(!nodes['enroll-form'].hidden&&nodes.issued.hidden&&!nodes['device-id'].disabled&&!nodes.credential.textContent&&nodes['add-device'].hidden,'add opens an empty form');
+  nodes['device-id'].value='new-host';
+  await nodes['enroll-form'].onsubmit({preventDefault:noop});
+  assert(nodes['target-id'].textContent==='new-host'&&nodes.credential.textContent.endsWith('/new-host/test'),'target matches issued command');
+  hostsText+='new-host\t1\tnew-host\n';timer();await settle();
+  assert(!nodes['open-device'].hidden&&nodes['issued-state'].children[0].children[0]==='Connected','live connection status');
+  nodes.done.onclick();
+  assert(nodes.enroll.hidden&&!nodes.credential.textContent,'close enrollment');
+  nodes['add-device'].onclick();nodes['device-id'].value='six';nodes.endpoint.value='[2001:db8::1]:7071';
+  await nodes['enroll-form'].onsubmit({preventDefault:noop});
+  assert(nodes.credential.textContent==="sudo quectop up --token 'qt2_[2001:db8::1]:7071/six/test'",'quote an IPv6 token');
+  nodes.done.onclick();
+  act(device('fixture'),'Rename').onclick();
+  const input=device('fixture').children[1].children[0];
+  assert(document.activeElement===input,'rename field focused');
+  input.value='Fixture box';await act(device('fixture'),'Save').onclick();await settle();
+  let devicesSaved=JSON.parse(new TextDecoder().decode(shared.slice(4)));
+  assert(devicesSaved.devices.find(([id])=>id==='fixture')[1]==='Fixture box'&&device('fixture').children[1].children[0].children[0]==='Fixture box','rename device');
+  device('fixture').children[0].onkeydown({key:'ArrowDown',preventDefault:noop});await settle();
+  devicesSaved=JSON.parse(new TextDecoder().decode(shared.slice(4)));
+  assert(devicesSaved.devices[0][0]!=='fixture'&&devicesSaved.devices[1][0]==='fixture'&&nodes['device-list'].children[1].dataset.key==='d:fixture','move device with the keyboard');
+  assert(nodes['viewer-state'].children[0].children[0]==='Off'&&nodes['viewer-change'].textContent==='Set password'&&nodes['viewer-disable'].hidden,'viewer access off');
+  const viewerBadge=()=>nodes['viewer-state'].children[0].children[0],typeKey=value=>{nodes['viewer-key'].value=value;nodes['viewer-key'].oninput();};
+  nodes['viewer-change'].onclick();
+  assert(!nodes['viewer-form'].hidden&&nodes['viewer-row'].hidden&&nodes['viewer-hint'].textContent.startsWith('No password'),'set password form');
+  typeKey('short');
+  assert(nodes['viewer-hint'].textContent.startsWith('Weak password'),'weak password notice');
+  await nodes['viewer-form'].onsubmit({preventDefault:noop});
+  assert(viewerBadge()==='Password'&&nodes['viewer-notice'].textContent==='Saved. The password is weak.'&&nodes['viewer-form'].hidden&&!nodes['viewer-disable'].hidden&&!nodes['viewer-key'].value,'weak password allowed');
+  nodes['viewer-change'].onclick();typeKey('');
+  await nodes['viewer-form'].onsubmit({preventDefault:noop});
+  assert(viewerBadge()==='Open'&&nodes['viewer-info'].textContent.endsWith('without signing in.')&&!nodes['viewer-disable'].hidden,'empty password opens viewer access');
+  nodes['viewer-change'].onclick();typeKey('test viewer password');
+  await nodes['viewer-form'].onsubmit({preventDefault:noop});
+  assert(viewerBadge()==='Password','viewer access on');
+  nodes['viewer-change'].onclick();typeKey('another viewer password');
+  assert(nodes['viewer-hint'].textContent==='Current viewers will be signed out.','password change warns about sign-out');
+  nodes['viewer-cancel'].onclick();
+  await nodes['viewer-disable'].onclick();
+  assert(viewerBadge()==='Off','viewer access off again');
+  assert(/<code id="rotate-command">sudo quectop-hub admin rotate<\/code><button type="button" id="rotate-copy">/.test(html),'admin key tip');
+  await nodes['rotate-copy'].onclick();
+  assert(copied===nodes['rotate-command'].textContent&&nodes['rotate-copy'].textContent==='Copied','copy admin key command');
+  nodes.settings.open=false;
+  await view('new');nodes['board-name'].value='Shared';nodes.edit.listeners.click();await settle();
+  assert(shared[0]===3&&JSON.parse(new TextDecoder().decode(shared.slice(4))).boards[0].name==='Shared','shared save');
+  nodes['open-settings'].onclick();await settle();
+  const board=rowOf('board-list','b:0');
+  assert(board.children[1].children[0].children[0]==='Shared'&&board.children[2].children[0]==='0 tiles','board row');
+  act(board,'Rename').onclick();
+  rowOf('board-list','b:0').children[1].children[0].value='Ops';
+  await act(rowOf('board-list','b:0'),'Save').onclick();
+  assert(JSON.parse(new TextDecoder().decode(shared.slice(4))).boards[0].name==='Ops'&&nodes.host.textContent==='Ops','rename open board');
+  await act(rowOf('board-list','b:0'),'Delete').onclick();
+  assert(JSON.parse(new TextDecoder().decode(shared.slice(4))).boards.length===0&&nodes['board-list'].children[0].className==='empty','delete board');
+  nodes.settings.open=false;
+  await view('new');nodes['board-name'].value='Shared';nodes.edit.listeners.click();await settle();
+  await view('h:fixture');nodes.edit.listeners.click();await settle();
+  part(tile('usage'),'tile-drag').listeners.keydown({key:'ArrowRight',preventDefault:noop});nodes.edit.listeners.click();await settle();
+  const fixtureEntry=JSON.parse(new TextDecoder().decode(shared.slice(4))).devices.find(([id])=>id==='fixture');
+  assert(fixtureEntry[1]==='Fixture box'&&fixtureEntry[2].slice(0,2).join()==='time,usage','shared device layout');
+  role='viewer';location.search='';start();await settle();
+  assert(nodes.account.textContent==='Sign out'&&nodes['open-settings'].hidden&&nodes.views.children[1].children[0].textContent==='Shared','shared viewer');
+  await view('b:0');assert(nodes.edit.hidden,'viewer cannot edit');
+  await view('h:fixture');assert(nodes.edit.hidden&&nodes.tiles.children[1].dataset.metric==='usage','viewer sees the shared device layout');
+  role='guest';location.search='';start();await settle();
+  assert(nodes.account.textContent==='Sign in'&&nodes['open-settings'].hidden,'guest can sign in');
+  await view('b:0');assert(nodes.edit.hidden,'guest cannot edit');
+  console.log('Application: eleven graphs, seven ranges and dynamic cores, cache, view picker, boards, pointer/keyboard details, theme, refresh errors and hidden tabs passed ('+assets+')');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

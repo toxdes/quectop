@@ -21,7 +21,19 @@ description = "Lightweight Linux resource monitor"
 
 [packages.quectop.deb]
 
+[packages.quectop.deb.scripts]
+postinst = "packaging/quectop.post"
+prerm = "packaging/quectop.prerm"
+
 [packages.quectop.rpm]
+
+[packages.quectop.rpm.scripts]
+post = "packaging/quectop.post"
+preun = "packaging/quectop.preun"
+
+[packages.quectop.apk]
+stage = "quectop-openrc"
+depends = ["openrc"]
 
 [packages.quectop.archive]
 
@@ -42,8 +54,20 @@ description = "Dashboard and data collector for quectop probes"
 [packages.quectop-hub.deb]
 depends = ["quectop"]
 
+[packages.quectop-hub.deb.scripts]
+postinst = "packaging/quectop-hub.post"
+prerm = "packaging/quectop-hub.prerm"
+
 [packages.quectop-hub.rpm]
 requires = ["quectop"]
+
+[packages.quectop-hub.rpm.scripts]
+post = "packaging/quectop-hub.post"
+preun = "packaging/quectop-hub.preun"
+
+[packages.quectop-hub.apk]
+stage = "quectop-hub-openrc"
+depends = ["openrc", "quectop"]
 
 [packages.quectop-hub.archive]
 
@@ -71,9 +95,14 @@ history = "bucket"
 from = "bucket"
 history = "bucket"
 
+[repositories.apk]
+from = "bucket"
+prefix = "alpine"
+history = "bucket"
+
 [github]
 tag = "v{version}"
-artifacts = ["deb", "rpm", "archive"]
+artifacts = ["deb", "rpm", "apk", "archive"]
 
 [[lint.overrides]]
 tool = "lintian"
@@ -99,3 +128,8 @@ reason = "Command usage is documented in the project guides."
 tool = "rpmlint"
 tag = "no-documentation"
 reason = "The guides are maintained online with the source."
+
+[[lint.overrides]]
+tool = "rpmlint"
+tag = "tmpfile-not-in-filelist"
+reason = "tmpfiles owns the managed settings directories so upgrades preserve the service group."

@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+case "$1" in
+    remove) ;;
+    *) exit 0 ;;
+esac
+[ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ] || exit 0
+[ -f /etc/quectop-managed/options ] || exit 0
+unit=quectop.service
+[ ! -e "/etc/systemd/system/$unit" ] && [ ! -L "/etc/systemd/system/$unit" ] || exit 0
+deb-systemd-invoke stop "$unit"
+deb-systemd-helper update-state "$unit"
+deb-systemd-helper disable "$unit"

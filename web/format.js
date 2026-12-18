@@ -1,5 +1,5 @@
 /* Text formatting shared by every tile. */
-export const percent=n=>n==null?'—':n.toFixed(1)+'%';
+export const percent=n=>n==null?'-':n.toFixed(1)+'%';
 export const age=ms=>ms<60000?Math.floor(ms/1000)+'s':ms<3600000?Math.floor(ms/60000)+'m':ms<86400000?Math.floor(ms/3600000)+'h':Math.floor(ms/86400000)+'d';
 /* Four-significant-digit mantissa with K/M/G/T/P letters; binary base for
  * capacities, decimal base for rates. A value just below the next unit never
@@ -15,13 +15,14 @@ export function mantissa(value) {
   return (value>0&&!scaled?'0.1':scaled.toFixed(1));
 }
 function byteText(n,base) {
-  if(n==null)return '—';
+  if(n==null)return '-';
   const[value,unit]=byteScale(n,base);
   return mantissa(value)+unit;
 }
 export const capacity=n=>byteText(n,1024);
-export const shortSpeed=n=>byteText(n,1000);
-export const speed=n=>n==null?'—':byteText(n,1000)+'/s';
+export const speed=n=>n==null?'-':byteText(n,1000)+'/s';
+/* Seconds to two significant digits in us, ms or s. */
+export const duration=n=>n<1e-3?Number((n*1e6).toPrecision(2))+' us':n<1?Number((n*1e3).toPrecision(2))+' ms':Number(n.toPrecision(2))+' s';
 export function capacityPair(used,total) {
   const left=capacity(used),right=capacity(total),unit=right.at(-1);
   return (left.endsWith(unit)?left.slice(0,-1):left)+'/'+right;

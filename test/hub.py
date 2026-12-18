@@ -22,8 +22,8 @@ from noise.connection import NoiseConnection
 
 
 ROOT = Path(__file__).resolve().parent.parent
-TIERS = ('1h', '1d', '7d', '30d', '90d')
-RINGS = [f'{tier}.v1.bin' for tier in TIERS]
+TIERS = ('1h', '1d', '7d', '30d', '90d', '180d', '365d')
+RINGS = [f'{tier}.v2.bin' for tier in TIERS]
 
 
 def fnv(data, value=2166136261):
@@ -63,14 +63,20 @@ def ring_geometry(data):
     return points, width, record_bytes, header_bytes
 
 
+def index_bits(width):
+    """A record starts with its window index, start / width."""
+    return (0xFFFFFFFF // width).bit_length()
+
+
 def records(data):
     """Valid records, with their ring offset, by bucket start."""
-    points, _, record_bytes, header_bytes = ring_geometry(data)
+    points, width, record_bytes, header_bytes = ring_geometry(data)
+    mask = (1 << index_bits(width)) - 1
     found = {}
     for at in range(header_bytes, header_bytes + (points - 1) * record_bytes, record_bytes):
         record = data[at:at + record_bytes]
         if len(record) == record_bytes and fnv(record[:-4]) == struct.unpack_from('<I', record, record_bytes - 4)[0]:
-            found[struct.unpack_from('<I', record)[0]] = at, record
+            found[(struct.unpack_from('<I', record)[0] & mask) * width] = at, record
     return found
 
 
@@ -92,14 +98,14 @@ def read_message(sock):
     return body if len(head) == 2 and len(body) == int.from_bytes(head, 'little') else None
 
 
-def opening(identity, version=3):
+def opening(identity, version=4):
     return b'QTOP' + bytes([version, len(identity)]) + identity
 
 
 class Probe:
     """A hand-written probe: OPEN, Noise message 1, then sealed frames."""
 
-    def __init__(self, port, identity, name=b'python', publish=1000, key=None, version=3):
+    def __init__(self, port, identity, name=b'python', publish=1000, key=None, version=4):
         self.sock = socket.create_connection(('127.0.0.1', port))
         self.noise = NoiseConnection.from_name(NOISE)
         self.noise.set_as_initiator()
@@ -155,8 +161,8 @@ def closed(sock):
 
 
 class Hub:
-    def __init__(self, command, directory, http=True, extra=(), keys=None):
-        self.command, self.directory, self.extra = command, directory, list(extra)
+    def __init__(self, command, directory, http=True, extra=(), keys=None, bind='127.0.0.1'):
+        self.command, self.directory, self.extra, self.bind = command, directory, list(extra), bind
         # Never the caller's real ~/.config keys file.
         self.keys = keys or directory.parent / 'no-keys'
         self.command = command + ['--keys', str(self.keys)]
@@ -166,7 +172,7 @@ class Hub:
     def start(self):
         http = ['--http', f'127.0.0.1:{self.http}'] if self.http else []
         self.process = subprocess.Popen(self.command + [
-            '--data-dir', str(self.directory), '--probes', f'127.0.0.1:{self.probes}', *http, *self.extra],
+            '--data-dir', str(self.directory), '--probes', f'{self.bind}:{self.probes}', *http, *self.extra],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         wait(lambda: self.alive() and self.listening(), 'hub did not start')
 
@@ -177,7 +183,7 @@ class Hub:
 
     def listening(self):
         try:
-            socket.create_connection(('127.0.0.1', self.probes)).close()
+            socket.create_connection((self.bind.strip('[]'), self.probes)).close()
             return not self.http or get(self.http, '/hosts.txt')[0] == 200
         except OSError:
             return False
@@ -210,24 +216,24 @@ def check_http(hub, identity):
         assert status == 200 and not body and int(headers['Content-Length']) == len(expected)
     assert get(hub.http, '/')[1]['Content-Type'].startswith('text/html')
     assert get(hub.http, '/app.js')[1]['Content-Type'].startswith('text/javascript')
-    status, headers, body = get(hub.http, f'/h/{identity}/1h.v1.bin?cache=1')
-    assert status == 200 and body == (hub.directory / 'h' / identity / '1h.v1.bin').read_bytes()
+    status, headers, body = get(hub.http, f'/h/{identity}/1h.v2.bin?cache=1')
+    assert status == 200 and body == (hub.directory / 'h' / identity / '1h.v2.bin').read_bytes()
     assert headers['Content-Type'] == 'application/octet-stream'
-    for path in (f'/h/{identity}/name', f'/h/{identity}/../live.v1.bin', f'/h/{identity}/.live.v1.bin.tmp',
-                 '/h/missing/live.v1.bin', f'/h/{identity}', f'/h/{identity}/', '/h/', '/h',
+    for path in (f'/h/{identity}/name', f'/h/{identity}/../live.v2.bin', f'/h/{identity}/.live.v2.bin.tmp',
+                 '/h/missing/live.v2.bin', f'/h/{identity}', f'/h/{identity}/', '/h/', '/h',
                  '/hosts.txt/', '/.assets.revision', '/.hosts.txt.tmp', '/../hub', '//etc/passwd',
                  '/h/x/y/z.bin', '/%2e%2e/hub'):
         assert get(hub.http, path)[0] == 404, path
     stray = hub.directory / 'x' / identity
     stray.mkdir(parents=True)
-    (stray / 'live.v1.bin').write_bytes(b'not served')
-    assert get(hub.http, f'/x/{identity}/live.v1.bin')[0] == 404, 'only h/ holds host files'
+    (stray / 'live.v2.bin').write_bytes(b'not served')
+    assert get(hub.http, f'/x/{identity}/live.v2.bin')[0] == 404, 'only h/ holds host files'
     alias = hub.directory / 'h' / 'alias'
     alias.symlink_to(identity, target_is_directory=True)
     fifo = hub.directory / 'unavailable.txt'
     os.mkfifo(fifo)
     try:
-        assert get(hub.http, '/h/alias/live.v1.bin')[0] == 404, 'directory alias was followed'
+        assert get(hub.http, '/h/alias/live.v2.bin')[0] == 404, 'directory alias was followed'
         assert get(hub.http, '/unavailable.txt')[0] == 404, 'FIFO accepted'
         assert get(hub.http, '/hosts.txt')[0] == 200, 'HTTP stalled on a special file'
     finally:
@@ -254,43 +260,52 @@ def check_cors(command, directory, identity):
         hub = Hub(command, directory, extra=['--cors', origin])
         hub.start()
         try:
-            for path in ('/hosts.txt', f'/h/{identity}/live.v1.bin', '/missing.txt'):
+            for path in ('/hosts.txt', f'/h/{identity}/live.v2.bin', '/missing.txt'):
                 assert get(hub.http, path)[1]['Access-Control-Allow-Origin'] == origin, path
         finally:
             hub.stop()
 
 
 def check_keys(command, probe_command, root, ring_headers):
-    """Device keys: --add-device, the Noise handshake, replay, revocation, the
+    """Device keys: add, the Noise handshake, replay, revocation, the
     exposure rule, and key files other users can read."""
-    keys = root / 'keys-dir' / 'nested' / 'keys'
+    config = root / '.config' / 'quectop-hub-managed'
+    keys = config / '.devices' / '.keys'
+    def add(name):
+        return subprocess.run(command[:-1] + ['add', name, '--user', '--quiet',
+                              '--advertise', 'localhost'], env=dict(os.environ, HOME=str(root)),
+                              capture_output=True, timeout=5)
     run = lambda *args: subprocess.run(command + ['--keys', str(keys), *args], capture_output=True, timeout=5)
     exposed = run('--data-dir', str(root / 'keyed'), '--probes', f'0.0.0.0:{free_port()}')
     assert exposed.returncode == 1 and b'needs device keys' in exposed.stderr, exposed.stderr
-    keys.parent.mkdir(parents=True, exist_ok=True)
+    config.mkdir(mode=0o700, parents=True, exist_ok=True)
+    keys.parent.mkdir(mode=0o700, exist_ok=True)
+    (config / 'options').write_text('--data-dir /unused\n--probes 127.0.0.1:7070\n--http off\n')
+    (config / 'options').chmod(0o600)
     for mode in (0o644, 0o640):
         keys.write_bytes(b'# existing file\n')
         keys.chmod(mode)
-        result = run('--add-device', 'laptop')
+        result = add('laptop')
         assert result.returncode == 1 and not result.stdout, result.stderr
         assert keys.read_bytes() == b'# existing file\n'
     keys.unlink()
     os.mkfifo(keys, 0o600)
-    result = run('--add-device', 'laptop')
+    result = add('laptop')
     assert result.returncode == 1 and not result.stdout, result.stderr
     assert keys.is_fifo()
     keys.unlink()
-    keys.parent.rmdir()  # exercise directory and key creation below
-    added = run('--add-device', 'laptop')
+    keys.touch(mode=0o600)
+    added = add('laptop')
     assert added.returncode == 0, added.stderr
-    name, hex_key = added.stdout.decode().split()
+    endpoint, name, hex_key = added.stdout.decode().strip().split('/')
+    assert endpoint == 'qt2_localhost:7070'
     assert name == 'laptop' and len(hex_key) == 64 and keys.stat().st_mode & 0o777 == 0o600
     laptop = bytes.fromhex(hex_key)
     for bad in ('laptop', '.hidden', 'a b'):
-        assert run('--add-device', bad).returncode == 1, bad
+        assert add(bad).returncode == 1, bad
     with keys.open('a') as file:
         file.write('# hand-edited, no newline')
-    phone = bytes.fromhex(run('--add-device', 'phone').stdout.decode().split()[1])
+    phone = bytes.fromhex(add('phone').stdout.decode().split('/')[-1])
     assert keys.read_text().count('\n') == 3, keys.read_text()
 
     hub = Hub(command, root / 'keyed', http=False, keys=keys)
@@ -302,8 +317,12 @@ def check_keys(command, probe_command, root, ring_headers):
             assert probe.handshake(), identity
             for tier, header in enumerate(ring_headers):
                 probe.send(2, bytes([tier]) + header)
-            assert probe.receive()[:4] == bytes([3, 20, 0, 0])
+            assert probe.receive()[:4] == bytes([3, 28, 0, 0])
             return probe
+        # Pending invitations cannot authenticate ordinary telemetry.
+        assert not Probe(hub.probes, b'laptop', key=laptop).handshake()
+        laptop, phone = os.urandom(32), os.urandom(32)
+        keys.write_text(f'laptop {laptop.hex()}\nphone {phone.hex()}\n')
         good = stream(b'laptop', laptop)
         wait(lambda: listed('laptop'), 'keyed device not accepted')
         with keys.open('a') as file:  # a line with trailing junk lists nothing
@@ -322,7 +341,10 @@ def check_keys(command, probe_command, root, ring_headers):
         assert listed('laptop') and not closed_soon(good.sock), 'replay disconnected the real device'
         good.sock.close()
         # Lines added or removed while the hub runs apply to the next connection.
-        assert run('--add-device', 'tablet').returncode == 0
+        assert add('tablet').returncode == 1, 'must not rewrite a malformed registry'
+        keys.write_text(''.join(line for line in keys.read_text().splitlines(True)
+                                if not line.startswith('junk ')))
+        assert add('tablet').returncode == 0
         keys.write_text(''.join(line + '\n' for line in keys.read_text().splitlines() if not line.startswith('laptop')))
         assert not Probe(hub.probes, b'laptop', key=laptop).handshake(), 'removed key still accepted'
         keys.chmod(0o640)  # a keys file others can read authorizes nobody
@@ -338,7 +360,7 @@ def check_keys(command, probe_command, root, ring_headers):
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
             wait(lambda: listed('phone'), 'probe with --key-file not accepted')
-            wait(lambda: (hub.directory / 'h' / 'phone' / 'live.v1.bin').exists(), 'keyed probe not streaming')
+            wait(lambda: (hub.directory / 'h' / 'phone' / 'live.v2.bin').exists(), 'keyed probe not streaming')
         finally:
             probe.terminate()
             probe.wait(timeout=5)
@@ -378,8 +400,8 @@ def check_static_server(directory, identity):
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         wait(lambda: server.poll() is None and port_open(port), 'static server did not start')
-        for path in ('/', '/app.js', '/style.css', '/hosts.txt', f'/h/{identity}/live.v1.bin',
-                     f'/h/{identity}/disks.v1.bin', *(f'/h/{identity}/{ring}' for ring in RINGS)):
+        for path in ('/', '/app.js', '/style.css', '/hosts.txt', f'/h/{identity}/live.v2.bin',
+                     f'/h/{identity}/disks.v2.bin', *(f'/h/{identity}/{ring}' for ring in RINGS)):
             assert get(port, path)[0] == 200, path
     finally:
         server.terminate()
@@ -402,15 +424,15 @@ def check_protocol(hub, ring_headers, live):
         for tier, header in enumerate(ring_headers):
             probe.send(2, bytes([tier]) + header)
         reply = probe.receive()
-        assert reply[:4] == bytes([3, 20, 0, 0]), reply
-        return probe, struct.unpack_from('<5I', reply, 4)
+        assert reply[:4] == bytes([3, 28, 0, 0]), reply
+        return probe, struct.unpack_from('<7I', reply, 4)
 
     first, held = session()
-    assert held == (0,) * 5, held
+    assert held == (0,) * 7, held
     points, width, record_bytes, header_bytes = ring_geometry(ring_headers[0])
     start = (int(time.time()) // width - 3) * width
     record = bytearray(record_bytes)
-    record[:4] = struct.pack('<I', start)
+    record[:4] = struct.pack('<I', start // width)
     record[-4:] = struct.pack('<I', fnv(record[:-4]))
     first.send(4, b'\x00' + bytes(record))
     replica = hub.directory / 'h' / 'python-probe' / RINGS[0]
@@ -432,9 +454,9 @@ def check_protocol(hub, ring_headers, live):
     third.sock.sendall(message(third.noise.encrypt(bytes(lying))))
     assert closed(third.sock), 'frame length mismatch accepted'
     # Refused before or during the handshake.
-    for identity, name, version in ((b'../escape', b'python', 3), (b'.hidden', b'python', 3),
-                                    (b'bad\tname', b'x', 3), (b'ok', b'tab\there', 3),
-                                    (b'old-version', b'python', 2), (b'new-version', b'python', 4)):
+    for identity, name, version in ((b'../escape', b'python', 4), (b'.hidden', b'python', 4),
+                                    (b'bad\tname', b'x', 4), (b'ok', b'tab\there', 4),
+                                    (b'old-version', b'python', 3), (b'new-version', b'python', 5)):
         probe = Probe(hub.probes, identity, name=name, version=version)
         assert not probe.handshake() and closed(probe.sock), identity
     for raw in (message(b'QTOP\x03'), message(opening(b'short')) + message(bytes(47))):
@@ -461,14 +483,14 @@ def check_protocol(hub, ring_headers, live):
         probe.sock.sendall(message(bytes(sealed)))
     refused(tampered)
     newer = bytearray(ring_headers[0])
-    newer[8:12] = struct.pack('<I', 2)
+    newer[8:12] = struct.pack('<I', 3)
     refused(lambda a: a.send(2, b'\x00' + bytes(newer)))
     incompatible = bytearray(ring_headers[0])
     struct.pack_into('<I', incompatible, 28, record_bytes + 4)
     struct.pack_into('<I', incompatible, 60, fnv(incompatible[64:], fnv(incompatible[:60])))
     refused(lambda a: a.send(2, b'\x00' + bytes(incompatible)))
     live_probe, _ = session()
-    live_probe.send(5, b'QUECTOPL' + struct.pack('<I', 2) + bytes(140))
+    live_probe.send(5, b'QUECTOPL' + struct.pack('<I', 3) + bytes(152))
     assert closed(live_probe.sock), 'newer live format accepted'
     live_probe, _ = session()
     incompatible = bytearray(live)
@@ -544,8 +566,8 @@ def check_replica_io(command, root, ring_headers, live):
         assert probe.handshake()
         for tier, header in enumerate(ring_headers):
             probe.send(2, bytes([tier]) + header)
-        assert probe.receive()[:4] == bytes([3, 20, 0, 0])
-        return probe, hub.directory / 'h' / identity / 'live.v1.bin'
+        assert probe.receive()[:4] == bytes([3, 28, 0, 0])
+        return probe, hub.directory / 'h' / identity / 'live.v2.bin'
 
     def status(identity):
         return next((row[1] for row in hub.hosts() if row[0] == identity), None)
@@ -557,7 +579,7 @@ def check_replica_io(command, root, ring_headers, live):
         healthy.send(5, live)
         wait(lambda: old.exists() and current.exists(), 'initial snapshots did not arrive')
 
-        blocked_snapshot = old.with_name('.live.v1.bin.tmp')
+        blocked_snapshot = old.with_name('.live.v2.bin.tmp')
         blocked_snapshot.mkdir()
         change = bytearray(live[:-4])
         change[24] ^= 1  # snapshot generation time
@@ -567,7 +589,7 @@ def check_replica_io(command, root, ring_headers, live):
         wait(lambda: status('failing') == '0', 'failed replica was still listed online')
         assert old.read_bytes() == live
         healthy.send(5, updated)
-        path = '/h/healthy/live.v1.bin'
+        path = '/h/healthy/live.v2.bin'
         wait(lambda: get(hub.http, path)[2] == updated, 'healthy probe stopped streaming')
         blocked_snapshot.rmdir()
 
@@ -594,7 +616,7 @@ def main():
     parser.add_argument('--probe', default=str(ROOT / 'quectop'), help='probe command')
     parser.add_argument('--hub', default=str(ROOT / 'quectop-hub'), help='hub command')
     args = parser.parse_args()
-    probe_command, hub_command = shlex.split(args.probe), shlex.split(args.hub)
+    probe_command, hub_command = shlex.split(args.probe) + ['run'], shlex.split(args.hub) + ['run']
     with tempfile.TemporaryDirectory(prefix='quectop-hub-') as temporary:
         root = Path(temporary)
         hub = Hub(hub_command, root / 'hub')
@@ -617,9 +639,9 @@ def main():
             identity, _, name = rows[0]
             assert name == socket.gethostname()
             replica = hub.directory / 'h' / identity
-            wait(lambda: (replica / 'live.v1.bin').exists() and (replica / 'disks.v1.bin').exists(),
+            wait(lambda: (replica / 'live.v2.bin').exists() and (replica / 'disks.v2.bin').exists(),
                  'snapshots not replicated')
-            live = replica / 'live.v1.bin'
+            live = replica / 'live.v2.bin'
             data = live.read_bytes()
             assert fnv(data[:-4]) == struct.unpack_from('<I', data, len(data) - 4)[0]
             generated = struct.unpack_from('<Q', data, 24)[0]
@@ -631,7 +653,7 @@ def main():
             hub.stop()
             ring = (replica / RINGS[0]).read_bytes()
             width, newest_before = ring_geometry(ring)[1], max(records(ring))
-            latest = lambda: struct.unpack_from('<I', (probe_data / 'live.v1.bin').read_bytes(), 48)[0]
+            latest = lambda: struct.unpack_from('<I', (probe_data / 'live.v2.bin').read_bytes(), 48)[0]
             wait(lambda: latest() >= newest_before + 3 * width, 'probe stopped sampling', 30)
             hub.start()
             wait(lambda: [r for r in hub.hosts() if r[0] == identity and r[1] == '1'], 'probe did not reconnect')
@@ -647,8 +669,8 @@ def main():
             error = probe.stderr.read()
             assert not error, error
         wait(lambda: [r for r in hub.hosts() if r[0] == identity and r[1] == '0'], 'disconnect not listed')
-        local_live = (probe_data / 'live.v1.bin').read_bytes()
-        pending_count = struct.unpack_from('<I', local_live, 104)[0]
+        local_live = (probe_data / 'live.v2.bin').read_bytes()
+        pending_count = struct.unpack_from('<I', local_live, 120)[0]
         for index, ring in enumerate(RINGS):
             local, remote = (probe_data / ring).read_bytes(), (replica / ring).read_bytes()
             points, width, record_bytes, header_bytes = ring_geometry(local)
@@ -665,10 +687,10 @@ def main():
         hub.alive()
         hub.stop()
         log = hub.process.stderr.read().decode()
-        for line in ('old-version: protocol version 2; this hub accepts 3; upgrade the device',
-                     'new-version: protocol version 4; this hub accepts 3; upgrade the hub',
-                     'python-probe: history format version 2; this hub accepts 1; upgrade the hub',
-                     'python-probe: live format version 2; this hub accepts 1; upgrade the hub'):
+        for line in ('old-version: protocol version 3; this hub accepts 4; upgrade the device',
+                     'new-version: protocol version 5; this hub accepts 4; upgrade the hub',
+                     'python-probe: history format version 3; this hub accepts 2; upgrade the hub',
+                     'python-probe: live format version 3; this hub accepts 2; upgrade the hub'):
             assert f'quectop-hub: rejected device {line}\n' in log, (line, log)
         # Without --http the hub only maintains files; hosts.txt survives restarts.
         restarted = Hub(hub_command, hub.directory, http=False)

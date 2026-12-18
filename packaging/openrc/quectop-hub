@@ -1,0 +1,25 @@
+#!/sbin/openrc-run
+description="quectop hub"
+command="/usr/bin/quectop-hub"
+command_args="run --managed"
+command_user="quectop-hub:quectop-hub"
+supervisor="supervise-daemon"
+respawn_delay=5
+extra_commands="prepare"
+umask 0077
+
+prepare() {
+    if ! id -u quectop-hub >/dev/null 2>&1; then
+        grep -q '^quectop-hub:' /etc/group || addgroup -S quectop-hub || return 1
+        adduser -S -D -H -s /sbin/nologin -G quectop-hub quectop-hub || return 1
+    fi
+    [ "$(id -u quectop-hub)" -gt 0 ] || return 1
+    mkdir /etc/quectop-hub-managed || return 1
+    chgrp quectop-hub /etc/quectop-hub-managed || return 1
+    chmod 0755 /etc/quectop-hub-managed
+}
+
+start_pre() {
+    [ "$(id -u quectop-hub)" -gt 0 ] || return 1
+    checkpath --directory --mode 0700 --owner "$command_user" /var/lib/quectop-hub-managed
+}

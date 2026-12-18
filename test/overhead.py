@@ -11,6 +11,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parent.parent
 ACCESSORS = ("service_reply_string", "service_property_string", "service_property_counter")
 CALL = r"\b(?:call|bl|b|jmp)\s+{}(?:\.[\w.]+)?(?:\s|$)"
+STARTUP_FORMATTERS = {"frequency_path", "default_thermal", "archive_directory", "relayout_history",
+                      "convert_existing_history", "run_monitor"}
 
 
 def check_assembly(path: Path) -> None:
@@ -18,8 +20,15 @@ def check_assembly(path: Path) -> None:
     for name in ACCESSORS:
         assert not re.search(r"^" + name + r"(?:\.[\w.]+)?:", source, re.MULTILINE), name
         assert not re.search(CALL.format(name), source, re.MULTILINE), name
-    # Only frequency-path construction needs the forward decimal formatter.
-    assert len(re.findall(CALL.format("decimal"), source, re.MULTILINE)) <= 1
+    # The forward decimal formatter builds startup paths only: frequency files, the
+    # temperature sensor and the conversion archive. Sampling never formats.
+    function = None
+    for line in source.splitlines():
+        label = re.match(r"([A-Za-z_]\w*)(?:\.[\w.]+)?:", line)
+        if label:
+            function = label.group(1)
+        elif re.search(CALL.format("decimal"), line):
+            assert function in STARTUP_FORMATTERS, function
     observer = re.search(r"^observe_systemd:.*?\.size\s+observe_systemd,", source,
                          re.MULTILINE | re.DOTALL)
     if observer:
@@ -45,7 +54,7 @@ def main() -> None:
         with (args.output_dir / (name + ".log")).open("w") as log:
             subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True)
         check_assembly(assembly)
-        print(f"{name}: checked accessors inlined; no extra PID formatter calls or unit-path scan")
+        print(f"{name}: checked accessors inlined; decimal formatting at startup only; no unit-path scan")
 
 
 if __name__ == "__main__":

@@ -143,21 +143,33 @@ static void publish_disks(void) {
     d->valid = filesystem_info(d->mount, &fs) >= 0 &&
                fs.blocks && fs.bfree <= fs.blocks && fs.bavail <= fs.bfree &&
                fs.bsize > 0 && fs.blocks <= ~0ULL / (u64)fs.bsize;
-    u8 record[29];
+    /* Lengths, capacity and inode bytes, then up to five 64-bit values. */
+    u8 record[46];
     memset(record, 0, sizeof(record));
     u32 position = 0;
     put(record, &position, length(d->source), 16);
     put(record, &position, length(d->mount), 16);
-    u64 values[3] = {0, 0, 0};
+    u64 values[3] = {0, 0, 0}, inodes[2] = {0, 0};
+    int read_only = 0, inodes_valid = 0;
     if (d->valid) {
       values[0] = fs.blocks * (u64)fs.bsize / 1024;
       values[1] = (fs.blocks - fs.bfree) * (u64)fs.bsize / 1024;
       values[2] = fs.bavail * (u64)fs.bsize / 1024;
+      read_only = (fs.flags & 1) != 0; /* ST_RDONLY */
+      inodes_valid = fs.files && fs.ffree <= fs.files;
+      if (inodes_valid) {
+        inodes[0] = fs.files;
+        inodes[1] = fs.files - fs.ffree;
+      }
     }
-    u32 bits = bits_needed(values[0]);
-    put(record, &position, d->valid | ((bits - 1) << 1), 8);
+    u32 bits = bits_needed(values[0]), inode_bits = bits_needed(inodes[0]);
+    put(record, &position, d->valid | ((bits - 1) << 1) | ((u32)read_only << 7), 8);
+    put(record, &position, (u32)inodes_valid | ((inode_bits - 1) << 1), 8);
     for (u32 k = 0; k < 3; ++k)
       put(record, &position, values[k], bits);
+    if (inodes_valid)
+      for (u32 k = 0; k < 2; ++k)
+        put(record, &position, inodes[k], inode_bits);
     u32 record_bytes = (position + 7) / 8;
     write_all(fd, record, record_bytes);
     write_all(fd, d->source, length(d->source));

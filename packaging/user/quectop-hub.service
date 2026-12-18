@@ -1,0 +1,13 @@
+[Unit]
+Description=quectop hub
+
+[Service]
+ExecStart=/usr/bin/quectop-hub run --managed-user
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

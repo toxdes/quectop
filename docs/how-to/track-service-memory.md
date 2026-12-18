@@ -1,18 +1,18 @@
 # Track service memory
 
-The probe can report the state, uptime, and memory of system services. The dashboard shows them in the **Services** panel.
+The probe can report the state, uptime, CPU use, and memory of system services. The dashboard shows them in the **Services** panel.
 
 ## Choose the services
 
 Add `--services` with a comma-separated list:
 
 ```sh
-quectop --services nginx,postgresql,my-app
+sudo quectop set --services nginx,postgresql,my-app
 ```
 
 With systemd, `.service` is optional. With OpenRC, use the names in `/etc/init.d`.
 
-To change the list, restart the probe. The history files stay valid.
+Changing the list restarts a running probe. The history files stay valid.
 
 ## Give the probe access
 
@@ -20,15 +20,11 @@ Each memory figure needs different access.
 
 | Figure | Needs |
 | --- | --- |
-| State, uptime, cgroup memory | Read access to the system bus or the cgroup files. Any user has it by default. |
+| State, uptime, cgroup memory | Read access to the system bus or the cgroup files. |
+| CPU use | Read access to the service cgroup's `cpu.stat` on cgroup v2. |
 | RSS, PSS, USS | Read access to `/proc/PID/smaps_rollup` of every process in the service. |
 
-Only the process owner and root can read `smaps_rollup`. Use one of these options:
-
-- Run the probe as root. For example, remove `User=` from the unit in [Run quectop at boot](run-at-boot.md).
-- Run the probe as the service's user. Use this option only when that user owns every process in the service.
-
-Without access, RSS, PSS, and USS show `—`. The other figures still appear.
+Keep the managed service unprivileged. Some kernels restrict `smaps_rollup` for other users. When available, the probe falls back to RSS from `/proc/PID/status`. Unavailable figures show `-`.
 
 ## Interpret the figures
 

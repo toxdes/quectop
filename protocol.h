@@ -1,11 +1,11 @@
 /* Data file names and the probe-to-hub stream, shared by quectop and quectop-hub.
  * Frames: u8 type, u24 little-endian payload length, payload. */
-#define TIERS 5
+#define TIERS 7
 #define HEADER_BYTES 64
-#define LIVE_HEADER_BYTES 144
+#define LIVE_HEADER_BYTES 160
 #define PENDING_BYTES 1024
-#define QUECTOP_SCHEMA_VERSION 1
-#define QUECTOP_DISK_SCHEMA_VERSION 1
+#define QUECTOP_SCHEMA_VERSION 2
+#define QUECTOP_DISK_SCHEMA_VERSION 2
 #define STRINGIFY_INNER(value) #value
 #define STRINGIFY(value) STRINGIFY_INNER(value)
 #define HISTORY_SUFFIX ".v" STRINGIFY(QUECTOP_SCHEMA_VERSION) ".bin"
@@ -17,11 +17,13 @@
  * Noise message 1, whose payload is u32 publish ms, u8 hostname length,
  * hostname. The hub answers with Noise message 2, payload empty (noise.h).
  * Every later message is one frame sealed with the transport keys. */
-#define PROTOCOL_VERSION 3
+#define PROTOCOL_VERSION 4
 #define MESSAGE_HEADER 2
 #define FRAME_HEADER 4
 #define FRAME_MAX (65535 - 16 - FRAME_HEADER) /* a sealed frame fills a message */
 #define HOST_ID_MAX 64
+#define INTERFACE_NAME_MAX 15
+#define DRIVE_NAME_MAX 31
 #define OPEN_MAX (6 + HOST_ID_MAX) /* "QTOP", u8 version, u8 id length, id */
 #define RESUME_BYTES (FRAME_HEADER + 4 * TIERS)
 #define RESUME_TIMEOUT_MS 60000u
@@ -57,7 +59,8 @@ static int valid_id(const char *id, u32 bytes) {
 }
 static const char *const filenames[TIERS] = {
     "1h" HISTORY_SUFFIX, "1d" HISTORY_SUFFIX, "7d" HISTORY_SUFFIX,
-    "30d" HISTORY_SUFFIX, "90d" HISTORY_SUFFIX};
+    "30d" HISTORY_SUFFIX, "90d" HISTORY_SUFFIX, "180d" HISTORY_SUFFIX,
+    "365d" HISTORY_SUFFIX};
 
 static void frame_header(u8 *dest, u8 type, u32 bytes) {
   dest[0] = type;

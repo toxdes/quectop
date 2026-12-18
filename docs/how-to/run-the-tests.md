@@ -18,20 +18,24 @@ The tests build their own binaries, run them, and compare the results with fixtu
 make
 python3 test/abi.py --target native
 python3 test/verify.py
+python3 test/cli.py --sanitize
 python3 test/services.py
 uv run test/crypto.py
 uv run test/hub.py
 uv run test/resolve.py
+python3 test/convert.py
 ```
 
 | Script | Checks |
 | --- | --- |
 | `test/abi.py` | System calls, file structures, clocks, and polling |
+| `test/cli.py` | As a non-root user, tests isolated enrollment, hidden input, migration, restart rollback and revocation with a test service manager |
 | `test/verify.py` | Packed formats, CPU layouts, dashboard decoding, and the probe's run behavior |
 | `test/services.py` | Service discovery and memory figures, from fixtures and a real process |
 | `test/crypto.py` | The cryptography, against Wycheproof, cacophony, and `noiseprotocol` |
 | `test/hub.py` | A real probe against a real hub, plus rejected keys and bad frames |
 | `test/resolve.py` | Name lookup through `/etc/hosts` and DNS |
+| `test/convert.py` | Version 1 to version 2 history conversion on the probe and the hub, and conversion after a device change |
 
 ## Test ARM builds
 
