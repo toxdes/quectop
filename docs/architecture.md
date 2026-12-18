@@ -63,7 +63,7 @@ At every `--interval-ms`, `main.c` runs these steps:
 3. A window that closes becomes one fixed-size record. The record is written to the slot that its start time selects, so the file needs no write cursor. The 1h range batches its records into writes of about 1 KiB.
 4. At every `--publish-ms`, the probe writes `live.v2.bin` atomically. The snapshot holds the latest sample, the open windows, the 1h records not yet written, and the service figures. In the same step, the probe checks for mount changes (`disks.h`) and queries services (`services.h`).
 
-History files have a fixed size, set when they are created. A 1000-point history for a four-core machine with one interface and one disk takes about 650 KiB across the seven files. The probe never reads history back into memory.
+History files have a fixed size. The [four-core example](reference/data-formats.md#example-size) uses 676 KiB across seven files.
 
 ### Record encoding
 
@@ -110,7 +110,7 @@ Every connection uses the [Noise](https://noiseprotocol.org/) handshake `Noise_N
 
 ### Hub protections
 
-- The hub accepts only devices listed in the keys file, unless it listens on loopback only.
+- Managed hubs require a device key on every interface. A foreground hub accepts unkeyed probes only on loopback and only when the keys file is absent.
 - Both programs refuse key files that other users can read.
 - The hub has fixed limits: 64 probes, 32 HTTP clients, and 10 s to complete a handshake.
 - The binaries are static position-independent executables, with address space layout randomization, read-only relocations, and stack protection.

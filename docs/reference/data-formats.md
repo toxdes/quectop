@@ -192,7 +192,7 @@ The file ends with FNV-1a over all earlier bytes. The capacity width comes from 
 
 ## Convert version 1 history
 
-At startup, before it opens history, the probe converts `*.v1.bin` history files in the data directory. The hub converts each replica under `h/` the same way, together with its `live.v1.bin` and `disks.v1.bin`.
+At startup, the probe converts the five v1 history files in its data directory. The hub also converts `live.v1.bin` and `disks.v1.bin` in each replica under `h/`.
 
 - Version 1 metrics keep their values. Steal, disk metrics, OOM kills, and swap activity are unavailable in converted records.
 - The 1h, 1d, 7d, 30d, and 90d files convert record for record.
@@ -201,7 +201,7 @@ At startup, before it opens history, the probe converts `*.v1.bin` history files
 - Each file is written to a temporary name, then renamed, so an interrupted conversion restarts cleanly. A version 2 file that exists is never overwritten.
 - CPUs, frequency policies, and interfaces are matched by ID or name, as in [Convert to new devices](#convert-to-new-devices).
 - The probe converts only when `--interval-ms` and `--points` match the version 1 files. Otherwise it prints `quectop: v1 history has other settings; starting new history`.
-- Version 1 files stay in place. Delete them after the conversion.
+- The original history files stay in place. See [Check the history](../how-to/upgrade.md#check-the-history) before removing them.
 
 A converted replica has no disks. When the upgraded probe tracks a disk, the hub replaces the replica on connection, and the probe resends its own converted history.
 

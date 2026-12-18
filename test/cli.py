@@ -338,6 +338,24 @@ def exercise(home):
     assert request("/hosts.txt").status == 401
     assert request("/hosts.txt", Cookie=viewer).status == 401
     assert request("/admin/viewer", **api).body == b"off"
+    assert request("/admin/viewer", "POST", **api).status == 200
+    assert request("/hosts.txt").status == 200
+    lock = os.open(registry.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        run(hub, "admin", "private", ok=False)
+        assert request("/admin/viewer/disable", "POST", **api).status == 423
+    finally:
+        os.close(lock)
+    settings = registry.parent / ".viewer"
+    settings.chmod(0o644)
+    run(hub, "admin", "private", ok=False)
+    settings.chmod(0o600)
+    run(hub, "admin", "private")
+    assert request("/hosts.txt").status == 401
+    assert request("/admin/viewer", **api).body == b"off"
+    run(hub, "admin", "private")
+    assert request("/hosts.txt").status == 401
     assert run(hub, "admin", "rotate").decode().strip() != key
     assert request("/hosts.txt", Cookie=session).status == 401
     assert request("/login", "POST", **headers).status == 401

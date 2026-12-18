@@ -38,4 +38,4 @@ These options also reduce writes, at the cost of resolution:
 | `--interval-ms 10000` | Sample every 10 s. Changing it needs a new data directory. |
 | `--points 500` | Keep half as many windows in each range. Changing it needs a new data directory. |
 
-The 1h history batches its writes in about 1 KiB blocks, at most once a minute. The longer histories write once for each window. A small logical write can still cause a larger physical write on the storage.
+The probe writes pending 1h records every minute. It writes sooner if the buffer fills, the next record goes to a different part of the file or the probe shuts down. Longer histories write once per window.

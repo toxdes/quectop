@@ -47,7 +47,16 @@ static void admin_command(int argc, char **argv, char **env) {
     crypto_blake2b(admin_digest, 32, (u8 *)token, 72);
   } else if (equal(action, "disable"))
     admin_enabled = 0;
-  else if (!equal(action, "private"))
+  else if (equal(action, "private")) {
+    check(call4(N_flock, registry_dir, 6, 0, 0), "device registry busy");
+    managed_group = user ? 0 : st.group;
+    check(load_viewer(), "cannot read viewer settings");
+    if (viewer_mode == VIEWER_OPEN) {
+      check(call4(N_unlink, registry_dir, (long)".viewer", 0, 0),
+            "cannot turn off public access");
+      check(call4(A_fsync, registry_dir, 0, 0, 0), "cannot sync registry");
+    }
+  } else
     fail("unknown action; manage viewer access in the dashboard");
   record[0] = 'P';
   as_hex(record + 1, admin_digest);
@@ -65,15 +74,16 @@ static void admin_command(int argc, char **argv, char **env) {
   finish(0);
 }
 
-static void load_viewer(void) {
+static int load_viewer(void) {
   long fd = regular_at(registry_dir, ".viewer");
   if (fd < 0)
-    return;
+    return fd == -2 ? 0 : -1;
   char record[129];
-  long n = registry_private(fd) ? try_read_text(fd, record, sizeof(record)) : 0;
+  long n = registry_private(fd) ? try_read_text(fd, record, sizeof(record)) : -1;
   if (n == 4 && prefix(record, "open"))
     viewer_mode = VIEWER_OPEN;
   else if (n == 128 && from_hex(viewer, record) && from_hex(viewer + 32, record + 64))
     viewer_mode = VIEWER_PASSWORD;
   release_fd(fd);
+  return n < 0 ? -1 : 0;
 }

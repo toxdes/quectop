@@ -3,7 +3,7 @@
 static u8 viewer[64]; /* 32-byte salt, 32-byte Argon2id result */
 /* .viewer holds the hex verifier, "open" for no password, or nothing. */
 static enum { VIEWER_OFF, VIEWER_PASSWORD, VIEWER_OPEN } viewer_mode;
-static void load_viewer(void);
+static int load_viewer(void);
 
 static int viewer_hash(u8 out[32], const u8 salt[32], const char *password, u32 n) {
   enum { blocks = 19456, bytes = blocks * 1024 };
@@ -41,7 +41,11 @@ static const char *change_viewer(const char *request) {
     as_hex(record, next);
     as_hex(record + 64, next + 32);
   }
-  if (!persist_private(".viewer", record, disable ? 0 : n ? 128 : 4))
+  if (call4(N_flock, registry_dir, 6, 0, 0) < 0)
+    return "423 Locked";
+  int saved = persist_private(".viewer", record, disable ? 0 : n ? 128 : 4);
+  call4(N_flock, registry_dir, 8, 0, 0);
+  if (!saved)
     return "500 Internal Server Error";
   /* A new verifier changes the viewer cookie, which signs viewers out. */
   memcpy(viewer, next, sizeof(viewer));

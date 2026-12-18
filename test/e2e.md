@@ -17,7 +17,7 @@ Open the QEMU/KVM user session in virt-manager. The Debian hub and Ubuntu, Fedor
 
 1. Run `python3 test/e2e.py ssh hub`. Run `quectop-hub up` and `quectop-hub admin enable`. Save the key and exit SSH.
 2. Run `python3 test/e2e.py tunnel` and leave it running. Visit http://localhost:3000 and sign in.
-3. In **Devices**, add web1, web2 and web3 one at a time. Use the hub IP from status with port 7070.
+3. Open **Settings**. Under **Devices**, add web1, web2 and web3 one at a time. Use the hub IP from status with port 7070.
 4. For each device, run `python3 test/e2e.py ssh web1` with its name. Run `quectop up`, paste only the single-use token from the command and exit.
 5. Run `python3 test/e2e.py verify`. Check that boards, ordering and names survive a reload in a second signed-in browser. Revoke one device and check that only its connection drops.
 

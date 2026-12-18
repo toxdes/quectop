@@ -37,7 +37,7 @@ quectop-hub admin enable
 quectop-hub add web1
 ```
 
-Enter the address the probe can reach. Keep the device credential private.
+Enter the address the probe can reach. Keep the printed command private.
 
 ### On the probe
 
@@ -46,7 +46,7 @@ apk add quectop
 quectop up
 ```
 
-Paste the credential at the hidden prompt. Run `quectop status` and check that the connection shows `connected`. See [Monitor another machine](monitor-another-machine.md) for network settings.
+At the hidden prompt, paste only the `qt2_` token from the printed command. It expires after 10 minutes. Run `quectop status` and check for `connected`. See [Monitor another machine](monitor-another-machine.md) for network settings.
 
 ## Lifecycle
 

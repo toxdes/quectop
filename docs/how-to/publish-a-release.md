@@ -5,7 +5,7 @@ Use Docker Buildx with Linux amd64 and arm64 support, Git and uv.
 1. Update `VERSION`, both stable AUR recipes and [the changelog](../../CHANGELOG.md).
 2. Run the local checks below and merge the release PR into `main`.
 3. Push the matching signed `vX.Y.Z` tag on the merged commit. Never reuse an existing tag.
-4. Review the unsigned build and approve publication in the `ci-approval` environment.
+4. Review the binaries and checksums in the workflow artifact. Approve the `ci-approval` deployment to package, sign, verify and publish the release.
 
 The [release workflow](../../.github/workflows/release.yml) publishes both packages
 to GitHub Releases, the download bucket, APT, RPM, Alpine, and AUR. A manual run on
@@ -25,12 +25,11 @@ uvx yesb@0.3.2 lint
 `make release-packages` also packages those binaries using `Dockerfile.package`.
 To test signed APKs, set `APK_PRIVATE_KEY_FILE` to the path of a temporary RSA private key before building. Keep the key outside the checkout. Run `uvx yesb@0.3.2 serve apk` and follow the printed instructions. Install `quectop-hub` alone to verify that Alpine also installs `quectop`.
 
-
 For local install tests run `uvx yesb@0.3.2 serve apt` or `uvx yesb@0.3.2 serve rpm`.
 
 ## Sign Alpine releases
 
-Set the `APK_PRIVATE_KEY` secret in `ci-approval` to the unencrypted RSA private key in PEM format. Use the same key for every project that publishes to the Toxdes Alpine repository. Keep an encrypted backup.
+Before the first Alpine release, set `APK_PRIVATE_KEY` in `ci-approval` to the repository's unencrypted RSA private key in PEM format. All projects in the Toxdes Alpine repository use the same key. Keep an encrypted backup.
 
 The protected workflow signs both packages and the repository index. It publishes the APKs to GitHub Releases and the [Alpine repository](run-at-boot.md#install-quectop-on-alpine). The repository serves the public key at `https://packages.toxdes.com/alpine/toxdes.rsa.pub`. Manual validation runs need no signing key.
 

@@ -22,17 +22,21 @@ The view picker in the header lists each device and each saved board.
 | Device | A board of one device's tiles. Without a saved layout it shows every tile except OOM kills, which you can add. The Services tile appears only when the device tracks services. | `?host=ID` |
 | Board | A named list of tiles. Each tile shows one metric of one device. | `?board=NAME&tiles=ID~METRIC,…`, with `~COL.ROW` after a pinned tile |
 
-The URL holds the whole view, so a copied link opens the same view in another browser. The link button next to the range picker copies the URL.
+Select **Copy link to this view** in the header. A device link identifies the device. A board link includes the tiles and their positions.
 
 ### Boards
 
 1. Select **New board** in the view picker. The new board is named `board1`, `board2`, and so on, and opens in edit mode.
-2. Select a device and a metric in the last tile, then select **Add tile**. **Cancel** closes the form; the last tile then offers **Add tile** to reopen it and **Save and exit**, which saves like the ✓ button.
+2. Select a device and a metric in the last tile, then select **Add tile**. **Cancel** closes the form. Select **Add tile** to reopen it.
 3. To move a tile, drag its handle (⠿), or focus the handle and press an arrow key. While you drag, a dashed outline marks where the tile will land, and the other tiles slide aside. Tiles fill gaps in list order. On screens wider than 1280 px, dropping a tile on an empty space where it fits pins it there; dropping it on another tile unpins it. Narrower screens ignore pins. To remove a tile, select ×.
 4. To rename the board, edit the name field.
 5. Select the save button (✓). The managed hub saves the board for all viewers. Refresh other tabs to see changes. To discard your changes, select × next to it or press Escape in the name field. A new board then returns to the previous view.
 
-A device page edits like a board, except that its tiles come only from that device and it has no name field or delete button. The edit button (pencil) reopens edit mode. The delete button removes a shared board for everyone. Only administrators can edit shared boards. In **Settings**, drag a device or board by its handle to reorder it, or focus the handle and press Up or Down. Select a name to open it, **Rename** to change it, or **Delete** to remove a board. A device's display name does not change its ID or its history. **Import boards saved in this browser** copies browser boards with new names to the hub. Static and foreground dashboards keep boards in browser storage. A board opened from a link is unsaved. Saving it creates a separate board and adds a number to its name if the name is already in use.
+Use the pencil to edit a saved board or device layout. A device layout takes tiles from one device. You can remove tiles, but you cannot delete the device from the editor.
+
+On a managed hub, only admins can edit shared boards and layouts. In **Settings**, drag a device or board by its handle to reorder it, or focus the handle and press Up or Down. **Rename** changes a device's display name. Its ID and history stay the same. **Delete** removes a board for everyone.
+
+Static and foreground dashboards save boards in the browser. **Import boards saved in this browser** copies them to the managed hub. Saving a board opened from a link creates a copy. If the name is taken, the dashboard appends a number.
 
 If a save fails, the editor keeps your draft. Copy the board link to keep the draft or retry the save. If a delete fails, the board stays in the picker.
 
@@ -44,9 +48,9 @@ A device shows the name it was added with, or its label from **Rename** in **Set
 
 | State | Condition |
 | --- | --- |
-| `Connected` | `hosts.txt` marks the device as connected. |
-| `Offline` | `hosts.txt` marks the device as not connected. |
-| `No data for` a duration | The device is connected, but the live snapshot has not changed for longer than the greater of 90 s, 3 × the sampling interval, and 3 × the publication interval. |
+| `connected` | `hosts.txt` marks the device as connected. |
+| `offline` | `hosts.txt` marks the device as not connected. |
+| `no new data for` a duration | The device is connected, but the live snapshot has not changed for longer than the greater of 90 s, 3 × the sampling interval, and 3 × the publication interval. |
 
 The duration is measured with the browser clock only, so a wrong device clock does not affect the state.
 
@@ -90,7 +94,7 @@ In the 1h range at the default 5 s interval, each window holds one sample, so th
 
 ### Theme and font
 
-The theme button in the header switches between the light and dark themes. The font picker in the footer switches between **Sans** (the default) and **Mono**. The browser keeps both choices.
+Use the header controls to switch between light and dark themes and between **Sans** (the default) and **Mono**. The browser keeps both choices.
 
 ### Lines and bands
 

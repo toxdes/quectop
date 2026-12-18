@@ -9,6 +9,7 @@ Keep the hub on loopback. Use a dedicated HTTPS hostname. Proxy all paths to the
 - The hub runs on the same machine as nginx.
 - A domain name, such as `quectop.example.com`, points to the machine.
 - The hub listens on `127.0.0.1:7080`, the managed default.
+- You have [enabled dashboard access](../reference/hub.md#managed-dashboard-access) and saved the admin key.
 
 ## Create a password file
 
@@ -40,12 +41,11 @@ Keep the hub on loopback. Use a dedicated HTTPS hostname. Proxy all paths to the
 		auth_basic "quectop";
 		auth_basic_user_file /etc/nginx/quectop.htpasswd;
 
-		add_header Cache-Control no-cache;
 		location ~ /\. { deny all; }
 	}
 	```
 
-	The second `location` block hides temporary files and the revision marker, whose names start with a dot. `no-cache` makes the dashboard check for new data on every poll.
+	The second `location` block hides files whose names start with a dot. Leave the hub's `Cache-Control: no-store` header in place.
 
 2. Enable the site and reload nginx:
 
@@ -66,7 +66,9 @@ Certbot adds `listen 443 ssl` and the certificate lines to the site. It also red
 
 ## Check the site
 
-Open `https://quectop.example.com/`. The browser asks for the user name and password, then shows the managed hub sign-in page. Enter the key from `sudo quectop-hub admin enable`. The nginx password and hub key are separate.
+Open `https://quectop.example.com/` in a private window. Enter the nginx user name and password, then sign in with the hub admin key or viewer password.
+
+With viewer access set to **Open**, the dashboard loads after the nginx prompt. Select **Sign in** to use the admin key.
 
 | Problem | Fix |
 | --- | --- |

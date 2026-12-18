@@ -87,4 +87,4 @@ To try both from source, run `make`, then `./quectop-hub run --http 127.0.0.1:70
 - Keep the managed dashboard on loopback and use an HTTPS proxy for remote access. Foreground and static servers bypass managed authentication.
 - History writes skip `fsync` to reduce flash wear. On power loss, history that has not yet been written is lost.
 - Managed services save settings locally. Use `set` to change them. For the list, run `quectop --help` or `quectop-hub --help`.
-- IPv6 link-local addresses with a zone, such as `fe80::1%eth0`, are not supported. The dashboard suggests only IPv4 hub addresses.
+- IPv6 link-local addresses with a zone, such as `fe80::1%eth0`, are not supported. The dashboard reuses the saved hub address. Without one, it can detect only IPv4 addresses.

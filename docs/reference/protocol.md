@@ -2,9 +2,9 @@
 
 The probe streams to the hub over one TCP connection. All integers are little-endian. `protocol.h` defines the constants, `noise.h` the handshake, `uplink.h` the probe side, and `hub/intake.h` the hub side.
 
-The hub accepts a probe whose protocol version is between its oldest supported version and its own version. This hub supports only version 4. The hub rejects other versions and logs which program to upgrade. The probe then keeps its history locally, retries, and sends the missing data once both versions match.
+The hub accepts only protocol v4. It rejects other versions and logs which program to upgrade. The probe keeps recording and sends the missing history once both versions match.
 
-The data formats work the same way, but each hub currently supports only format version 2. At startup, the hub converts version 1 replicas. See [Convert version 1 history](data-formats.md#convert-version-1-history).
+The hub accepts schema v2 on the wire. At startup it [converts v1 replicas](data-formats.md#convert-version-1-history) on disk.
 
 ## Messages
 
@@ -33,7 +33,16 @@ Every message is a `u16` length, then that many bytes. The largest message is 65
 
 3. **Noise message 2** (`e, ee`), hub to probe, with an empty payload. It is 48 bytes. If the probe cannot decrypt the message, it disconnects and sends nothing else.
 
-4. **Frames.** Every later message is one frame, sealed with the transport keys from the handshake. Each sealed frame ends with a 16-byte tag.
+4. **Frames.** On a `QTOP` connection, each subsequent message carries one sealed frame with a 16-byte tag.
+
+## Enrollment
+
+`quectop up --token` generates and saves a 32-byte device key before connecting to the managed hub. OPEN starts with `QTEN` in place of `QTOP`. The handshake uses the invitation key. The two messages that follow have no frame header.
+
+1. The probe sends the device key in a sealed message.
+2. The hub checks that the invitation is still valid, replaces it with the device key and sends a sealed one-byte receipt (`1`). It then closes the connection.
+
+If the receipt is lost, retrying the same token on the same probe reuses the saved key. The probe can confirm enrollment with a `QTOP` handshake.
 
 ## Handshake
 
@@ -41,7 +50,7 @@ The handshake is `Noise_NNpsk0_25519_ChaChaPoly_SHA512` from the [Noise Protocol
 
 | Part | Choice |
 | --- | --- |
-| Pre-shared key | The device key from the keys file, 256 bits. All zeros without a keys file. |
+| Pre-shared key | The 256-bit device key for streaming or the invitation key for enrollment. A foreground hub without a keys file uses all zeros on loopback. |
 | Key exchange | X25519. Both sides use a new 256-bit ephemeral key for each connection. |
 | Cipher | ChaCha20-Poly1305 (IETF), 256-bit key, 128-bit tag |
 | Nonce | 64-bit counter for each direction |

@@ -37,7 +37,7 @@ At startup, the hub exits with status 1 in these cases:
 
 - An option is unknown or has a bad value.
 - Another hub holds the lock on the data directory.
-- `--probes` is outside `127.0.0.0/8` and the keys file does not exist.
+- `--probes` listens outside loopback and the keys file does not exist.
 - Other users can read the keys file.
 
 ## Keys file
@@ -63,7 +63,7 @@ The keys file decides which devices may connect:
 | Keys file | Who may connect |
 | --- | --- |
 | Exists | Only listed devices, with their keys. |
-| Missing, `--probes` on `127.0.0.0/8` | Any probe that uses the all-zero key. The stream is encrypted, but not authenticated. |
+| Missing, `--probes` on `127.0.0.0/8` or `::1` | Any probe that uses the all-zero key. The stream is encrypted, but not authenticated. |
 | Missing, `--probes` elsewhere | The hub does not start. |
 
 The hub refuses a keys file that other users can read. Fix it with `chmod 600 FILE`. Rejected devices are logged to stderr.
@@ -96,22 +96,24 @@ The managed hub denies dashboard access until you run `quectop-hub admin enable`
 
 | Admin command | Effect |
 | --- | --- |
-| `enable` | Print a new 256-bit admin key once and require sign-in. |
+| `enable` | Print a new 256-bit admin key once. Restore any previous viewer setting. |
 | `rotate` | Replace a lost or compromised key. This is the only way to change the key. |
-| `private` | Require sign-in for all dashboard data. |
+| `private` | Require sign-in. Keep the existing viewer password, if any. |
 | `disable` | Invalidate the key and block dashboard access. Probe collection continues. |
 
-Sign in with your admin key, open **Settings**, and select **Set password** under **Viewer access**. Viewers can read monitoring data and boards.
+Sign in with the admin key and open **Settings**. Under **Viewer access**, select **Set password** to share monitoring data and boards. Only admins can edit shared boards or manage devices.
 
-| Viewer password | Effect |
+| Viewer access | Who can view the dashboard |
 | --- | --- |
-| None set | Only admins can sign in. |
-| Empty | Anyone who can reach the dashboard can view it without signing in. **Sign in** opens the admin sign-in. |
-| Any other | Viewers sign in with the password. A password under 12 characters is accepted with a warning. |
+| Off | Admins only. Select **Turn off** to return to this setting. |
+| Password | Admins and anyone with the viewer password. |
+| Open | Anyone who can reach the hub. Select **Sign in** for admin access. |
 
-Changing the password or turning off viewer access signs out all viewers. These controls do not protect a separately served static directory.
+Saving an empty password opens public access. The dashboard trims spaces at both ends and warns if the password has fewer than 12 characters. Use up to 128 printable ASCII characters. The prefix `qtadmin_` is reserved.
 
-A sign-in lasts until **Sign out**, or until the admin key or viewer password changes. Hub restarts keep it. The hub stores the admin key digest in `.admin` and a salted Argon2id verifier, or `open`, in `.devices/.viewer`. Session cookies are keyed hashes of these verifiers, so the hub keeps no session state. Only administrators can change shared boards, list registered devices, issue credentials, or revoke them.
+Session cookies last up to 400 days and survive hub restarts. **Sign out** clears the cookie in this browser. Changing the password or turning off viewer access signs out all viewers.
+
+The hub stores the admin key digest in `.admin` and a salted Argon2id verifier or `open` in `.devices/.viewer`. It derives cookies from the verifiers and keeps no session list.
 
 ## Built-in HTTP server
 
@@ -123,7 +125,7 @@ A sign-in lasts until **Sign out**, or until the admin key or viewer password ch
 | Connections | One response for each connection, after which the server closes the connection. The request must arrive within 10 s. |
 | Security | Managed access controls apply only to the built-in managed server. Foreground mode has no login. Both modes need a proxy for remote HTTPS. See [Serve the dashboard with nginx](../how-to/serve-dashboard-with-nginx.md). |
 
-The server maps only these URL paths. Any other path gets `404 Not Found`.
+The server maps these paths to files.
 
 | URL path | File |
 | --- | --- |
@@ -133,10 +135,9 @@ The server maps only these URL paths. Any other path gets `404 Not Found`.
 
 Each path segment is `[A-Za-z0-9_.-]` and does not start with a dot. The server does not follow symbolic links. The query string is ignored.
 
-Every response carries these headers:
+The managed hub sends `Cache-Control: no-store`. The foreground server sends `Cache-Control: no-cache`. File responses also carry these headers:
 
 ```text
-Cache-Control: no-cache
 X-Content-Type-Options: nosniff
 Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'
 Referrer-Policy: no-referrer
@@ -166,10 +167,4 @@ A new stream for a host replaces that host's previous stream.
 
 ## Dashboard
 
-The dashboard reads `hosts.txt`, then that host's `live.v2.bin`, `disks.v2.bin`, and the selected history file.
-
-- The dashboard reads `hosts.txt` on every poll. When the file lists more than one host, the dashboard shows a host picker. The URL hash stores the selected host ID.
-- While its tab is visible, the dashboard polls every 15 s. It fetches a history file only when the live snapshot reports a new window.
-- After a hub upgrade, open dashboards may need to be reloaded.
-
-The [dashboard reference](dashboard.md) describes the dashboard in detail.
+Reload open dashboards after a hub upgrade. See [Data loading](dashboard.md#data-loading) for polling and [Views](dashboard.md#views) for device and board URLs.

@@ -1,6 +1,6 @@
 # Track service memory
 
-The probe can report the state, uptime, and memory of system services. The dashboard shows them in the **Services** panel.
+The probe can report the state, uptime, CPU use, and memory of system services. The dashboard shows them in the **Services** panel.
 
 ## Choose the services
 
@@ -20,10 +20,11 @@ Each memory figure needs different access.
 
 | Figure | Needs |
 | --- | --- |
-| State, uptime, cgroup memory | Read access to the system bus or the cgroup files. Any user has it by default. |
+| State, uptime, cgroup memory | Read access to the system bus or the cgroup files. |
+| CPU use | Read access to the service cgroup's `cpu.stat` on cgroup v2. |
 | RSS, PSS, USS | Read access to `/proc/PID/smaps_rollup` of every process in the service. |
 
-Keep the managed service unprivileged. Some kernels restrict `smaps_rollup` for other users. When available, the probe falls back to RSS from `/proc/PID/status`. Unavailable figures show `—`.
+Keep the managed service unprivileged. Some kernels restrict `smaps_rollup` for other users. When available, the probe falls back to RSS from `/proc/PID/status`. Unavailable figures show `-`.
 
 ## Interpret the figures
 

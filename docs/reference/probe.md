@@ -6,7 +6,7 @@
 
 ```sh
 quectop [status] [--user]
-quectop up [--stdin | --hub HOST:PORT --key-file FILE] [options] [--user] [--quiet]
+quectop up [--token TOKEN | --stdin | --hub HOST:PORT --key-file FILE] [options] [--user] [--quiet]
 quectop set [options] [--user] [--quiet]
 quectop down [--user] [--quiet]
 quectop run [options]
@@ -98,7 +98,7 @@ The hub files each host under an ID:
 The key file holds one line, `NAME HEX`, where `HEX` is 64 hex digits (32 bytes).
 
 - The probe requires a private regular file. Use `chmod 600 FILE` to restrict its permissions.
-- The probe permits a zero key only for resolved addresses in `127.0.0.0/8`. All other destinations require a nonzero key from `--key-file`.
+- A foreground probe permits a zero key only on loopback (`127.0.0.0/8` or `::1`). All other destinations require a nonzero key from `--key-file`.
 
 ## Services
 

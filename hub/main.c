@@ -104,16 +104,15 @@ static void help(void) {
       "                      (default: 127.0.0.1:7070)\n"
       "  --http IP:PORT      Serve the data directory over HTTP (default: off)\n"
       "  --cors ORIGIN       Allow ORIGIN, or *, to read --http responses\n"
-      "  --keys FILE         Device keys file, required when --probes is not on\n"
-      "                      127.0.0.0/8 (default: $HOME/.config/quectop-hub/keys)\n"
+      "  --keys FILE         Device keys file, required outside loopback\n"
+      "                      (default: $HOME/.config/quectop-hub/keys)\n"
       "  --data-dir DIR      Data directory, created if missing\n"
       "                      (default: $HOME/.local/state/quectop-hub)\n"
       "  -v, --version       Print the version and exit\n"
       "  --help              Print this help and exit\n"
       "\n"
       "Connections are encrypted. Device keys authenticate both ends.\n"
-      "The data directory is a static website. Serve it with --http or with any\n"
-      "static web server.\n";
+      "Serving the data directory directly bypasses dashboard sign-in.\n";
   write_all(1, s, sizeof(s) - 1);
 }
 
@@ -143,7 +142,7 @@ static void run_monitor(const struct settings *o, char **env) {
   keys_required = managed_fd >= 0 || !loopback(&probes_at);
   long keys_fd = openat(AT_CWD, keys_path, RDONLY | NONBLOCK | NOFOLLOW, 0);
   if (keys_fd < 0 && keys_required)
-    fail("--probes beyond 127.0.0.1 needs device keys; use --keys FILE");
+    fail("--probes outside loopback needs device keys; use --keys FILE");
   if (keys_fd >= 0 && !(managed_fd >= 0 ? registry_private(keys_fd) : private_file(keys_fd)))
     fail(PRIVATE_KEYS_FILE);
   if (keys_fd >= 0)

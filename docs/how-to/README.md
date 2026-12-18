@@ -9,6 +9,6 @@ Each guide solves one task.
 | [Serve the dashboard with nginx](serve-dashboard-with-nginx.md) | Put the dashboard behind HTTPS and a password. |
 | [Run quectop at boot](run-at-boot.md) | Start the probe and the hub with systemd or OpenRC. |
 | [Reduce storage writes](reduce-storage-writes.md) | Keep frequently replaced files in RAM. |
-| [Track service memory](track-service-memory.md) | Report state, uptime, and memory of system services. |
+| [Track service memory](track-service-memory.md) | Report state, uptime, CPU use and memory for each service. |
 | [Upgrade quectop](upgrade.md) | Replace the binaries and keep your data. |
 | [Run the tests](run-the-tests.md) | Check a build on this machine and on ARM. |
