@@ -7,7 +7,7 @@ Each guide solves one task.
 | [Build from source](build-from-source.md) | Build for this machine, or cross-compile for ARM. |
 | [Monitor another machine](monitor-another-machine.md) | Connect a device to a hub with its own key. |
 | [Serve the dashboard with nginx](serve-dashboard-with-nginx.md) | Put the dashboard behind HTTPS and a password. |
-| [Run quectop at boot](run-at-boot.md) | Start the probe and the hub with systemd. |
+| [Run quectop at boot](run-at-boot.md) | Start the probe and the hub with systemd or OpenRC. |
 | [Reduce storage writes](reduce-storage-writes.md) | Keep frequently replaced files in RAM. |
 | [Track service memory](track-service-memory.md) | Report state, uptime, and memory of system services. |
 | [Upgrade quectop](upgrade.md) | Replace the binaries and keep your data. |

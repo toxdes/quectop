@@ -1,6 +1,6 @@
 # Reduce storage writes
 
-The probe replaces `live.v1.bin` every 30 s by default. On SD cards, eMMC, and other flash storage, put that file in RAM to save wear. History files stay on disk.
+The probe replaces `live.v2.bin` every 30 s by default. On SD cards, eMMC, and other flash storage, put that file in RAM to save wear. History files stay on disk.
 
 ## Use a RAM directory
 
@@ -23,10 +23,10 @@ The probe replaces `live.v1.bin` every 30 s by default. On SD cards, eMMC, and o
 3. Add `--live-dir` to the probe:
 
 	```sh
-	quectop --data-dir /var/lib/quectop --live-dir /run/quectop
+	sudo quectop set --live-dir /run/quectop
 	```
 
-The probe writes `live.v1.bin` and `disks.v1.bin` to `/run/quectop`. `--live-dir` must exist when the probe starts.
+The probe writes `live.v2.bin` and `disks.v2.bin` to `/run/quectop`. `--live-dir` must exist when the probe starts.
 
 ## Reduce the write frequency
 

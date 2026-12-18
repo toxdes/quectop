@@ -13,11 +13,11 @@ static void memory_layout(void) {
       reserve((unsigned long)core_count * sizeof(*previous_core));
   cpu_state = reserve(core_count);
   networks = reserve((unsigned long)interface_count * sizeof(*networks));
+  drives = reserve((unsigned long)drive_count * sizeof(*drives));
   frequencies =
       reserve((unsigned long)frequency_count * sizeof(*frequencies));
   latest.value.small = reserve((unsigned long)small_count * sizeof(u16));
-  latest.value.net =
-      reserve((unsigned long)interface_count * 2 * sizeof(u64));
+  latest.value.net = reserve((unsigned long)rate_count * sizeof(u64));
   latest.valid = reserve((metrics + 7) / 8);
   id_wire = reserve(metadata_bytes);
   wire = reserve(max_record);
@@ -31,14 +31,15 @@ static void memory_layout(void) {
     a->peak = reserve((unsigned long)metrics * sizeof(*a->peak));
     a->low = reserve((unsigned long)low_count * sizeof(u16));
     a->high.small = reserve((unsigned long)small_count * sizeof(u16));
-    a->high.net =
-        reserve((unsigned long)interface_count * 2 * sizeof(u64));
+    a->high.net = reserve((unsigned long)rate_count * sizeof(u64));
   }
   disks = reserve(disk_capacity);
   if (service_count) {
     service_names =
         reserve((unsigned long)service_count * sizeof(*service_names));
     service_strings = reserve(service_string_bytes);
+    service_cpu =
+        reserve((unsigned long)service_count * sizeof(*service_cpu));
   }
 }
 static void initialize_topology(void) {
@@ -66,33 +67,42 @@ static void initialize_topology(void) {
     fail("no online CPUs found");
   id_bits = bits_needed((u32)last);
   frequency_bits = bits_needed(maximum_mhz);
-  u32 name_bytes = discover_networks(0);
+  u32 name_bytes = discover_networks(0), drive_bytes = discover_drives(0);
+  const struct shape shape = {core_count, frequency_count, frequency_bits,
+                              interface_count, drive_count};
   id_bytes = (core_count * id_bits + frequency_count * (id_bits + 1) + 7) / 8;
-  metadata_bytes = id_bytes + name_bytes;
+  metadata_bytes = id_bytes + name_bytes + drive_bytes;
   header_bytes = HEADER_BYTES + metadata_bytes;
-  metrics = core_count + 10 + frequency_count + 2 * interface_count;
-  small_count = core_count + 10 + frequency_count;
+  metrics = shape_metrics(&shape);
+  small_count = shape_small(&shape);
+  rate_count = metrics - small_count;
   overall_index = core_count;
   user_index = core_count + 1;
   system_index = core_count + 2;
   iowait_index = core_count + 3;
-  pressure_index = core_count + 4;
-  memory_index = core_count + 7;
-  swap_index = core_count + 8;
-  temp_index = core_count + 9;
-  frequency_index = core_count + 10;
-  value_bits = 10 * (core_count + 9) + 12 + frequency_count * frequency_bits +
-               28 * interface_count;
+  steal_index = core_count + 4;
+  pressure_index = core_count + 5;
+  drive_index = core_count + 8;
+  oom_index = drive_index + drive_count;
+  memory_index = oom_index + 1;
+  swap_index = memory_index + 1;
+  temp_index = memory_index + 2;
+  frequency_index = memory_index + 3;
+  swap_activity_index = small_count + 2 * (interface_count + drive_count);
+  latency_index = swap_activity_index + 1;
+  peak_seconds = peak_step(interval);
+  value_bits = shape_values(&shape);
   low_count = small_count - memory_index;
-  low_bits = 20 + 12 + frequency_count * frequency_bits;
+  low_bits = shape_lows(&shape);
   latest_bytes = (metrics + value_bits + 7) / 8;
   live_capacity = LIVE_HEADER_BYTES + metadata_bytes + latest_bytes + 4;
   disk_capacity = measure_disks(&disk_slots);
   for (u32 i = 0; i < TIERS; ++i) {
     struct tier *t = &tiers[i];
     t->width = history_width(points, interval, i);
-    t->offset_bits = (u8)bits_needed(t->width - 1);
-    t->record_bytes = bucket_bytes(metrics, value_bits, low_bits, t->offset_bits);
+    t->single = (u8)single_sample(i, t->width, interval);
+    t->offset_bits = (u8)offset_bits(t->width, interval);
+    t->record_bytes = tier_record_bytes(&shape, i, t->width, interval);
     if (t->record_bytes > max_record)
       max_record = t->record_bytes;
     live_capacity += t->record_bytes;
@@ -142,7 +152,8 @@ static void initialize_topology(void) {
     put(id_wire, &position, candidate.cpu, id_bits);
     put(id_wire, &position, candidate.hardware, 1);
   }
-  if (f != frequency_count || discover_networks(1) != name_bytes)
+  if (f != frequency_count || discover_networks(1) != name_bytes ||
+      discover_drives(1) != drive_bytes)
     fail("device topology changed during startup");
   u32 at = id_bytes;
   for (u32 i = 0; i < interface_count; ++i) {
@@ -150,6 +161,16 @@ static void initialize_topology(void) {
     id_wire[at++] = (u8)bytes;
     memcpy(id_wire + at, networks[i].name, bytes);
     at += bytes;
+  }
+  for (u32 i = 0; i < drive_count; ++i) {
+    u32 bytes = (u32)length(drives[i].name);
+    id_wire[at++] = (u8)bytes;
+    memcpy(id_wire + at, drives[i].name, bytes);
+    at += bytes;
+  }
+  if (!drive_count && diskstats_fd >= 0) {
+    call4(N_close, diskstats_fd, 0, 0, 0);
+    diskstats_fd = -1;
   }
   discover_disks();
 }

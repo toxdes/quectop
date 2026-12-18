@@ -33,9 +33,15 @@ Both binaries call the Linux kernel directly through `linux.h` and do not use a 
 
 ### Reasons for avoiding libc
 
-Without libc, the binaries are fully static. They run on any system with Linux 5.1 or later and do not depend on installed library versions. They are also small: on AMD64, the probe is 58,528 bytes and the hub is 87,072 bytes. To measure the sizes again, run `make && ls -l quectop quectop-hub`.
+Without libc, the binaries are fully static. They run on any system with Linux 5.1 or later and do not depend on installed library versions. To measure the sizes, run `make && ls -l quectop quectop-hub`.
 
-The disadvantage is that each system call needs a number for each architecture, and the numbers differ between AMD64, ARM64, and ARMv6. `test/abi.py` checks every call on all three architectures. The architecture is selected at compile time, so the 64-bit binaries contain no ARM32 code.
+The disadvantage is that each system call needs a number for each architecture, and the numbers differ between AMD64, ARM64, and ARMv6. `test/abi.py` checks core runtime calls on all three architectures. The architecture is selected at compile time, so the 64-bit binaries contain no ARM32 code.
+
+### Managed services
+
+`cli.h` separates short administration commands from foreground monitoring. `manager.h` runs the installed service manager with fixed paths and arguments. System commands use a fixed environment. The service runs as a separate unprivileged account. There is no management socket.
+
+`admin_io.h` serializes changes with a private lock. Individual settings and registry updates use a temporary file, `fsync`, rename and directory sync. `enroll.h` handles the bounded device registry. A managed process holds a read lock on byte 1 of its settings file. It locks byte 0 when the hub is listening or the probe has received RESUME. The CLI checks these locks without polling inside the monitor or writing heartbeat files.
 
 ### Memory
 
@@ -53,11 +59,11 @@ Each program runs a single thread with one event loop:
 At every `--interval-ms`, `main.c` runs these steps:
 
 1. `collect` (`sampling.h`, `proc.h`) reads the counters from `/proc` and `/sys` and converts them to fixed-precision values.
-2. `update_tiers` (`history.h`) adds the sample to the open window of each of the five ranges: 1 hour, 1 day, 7 days, 30 days, and 90 days. Each window keeps the mean, the maximum, and the time of the maximum. Memory, swap, temperature, and frequency also keep the minimum. The raw sample is then discarded.
+2. `update_tiers` (`history.h`) adds the sample to the open window of each of the seven ranges: 1 hour, 1 day, 7, 30, 90, 180, and 365 days. Each window keeps the mean, the maximum, and the time of the maximum. Memory, swap, temperature, and frequency also keep the minimum. A 1h window that holds one sample keeps only the mean. The raw sample is then discarded.
 3. A window that closes becomes one fixed-size record. The record is written to the slot that its start time selects, so the file needs no write cursor. The 1h range batches its records into writes of about 1 KiB.
-4. At every `--publish-ms`, the probe writes `live.v1.bin` atomically. The snapshot holds the latest sample, the open windows, the 1h records not yet written, and the service figures. In the same step, the probe checks for mount changes (`disks.h`) and queries services (`services.h`).
+4. At every `--publish-ms`, the probe writes `live.v2.bin` atomically. The snapshot holds the latest sample, the open windows, the 1h records not yet written, and the service figures. In the same step, the probe checks for mount changes (`disks.h`) and queries services (`services.h`).
 
-History files have a fixed size, set when they are created. A 1000-point history for a four-core machine takes about 390 KiB across the five files. The probe never reads history back into memory.
+History files have a fixed size, set when they are created. A 1000-point history for a four-core machine with one interface and one disk takes about 650 KiB across the seven files. The probe never reads history back into memory.
 
 ### Record encoding
 
@@ -65,7 +71,7 @@ A record stores each metric at the precision that it needs, such as 10 bits for 
 
 ### Durability
 
-The probe does not call `fsync`. On power loss, it loses at most the open windows and the most recent writes. Each record has a checksum, so a reader skips a partially written record. Calling `fsync` on every write would increase flash wear for data that the next sample replaces.
+History writes skip `fsync`. On power loss, it loses at most the open windows and the most recent writes. Each record has a checksum, so a reader skips a partially written record. Calling `fsync` on every write would increase flash wear for data that the next sample replaces.
 
 ### Clock changes
 
@@ -86,7 +92,7 @@ The hub (`hub/main.c`) runs these modules in one loop:
 
 ### Static site
 
-The hub serves only static files from its data directory. Any static web server, such as nginx or Caddy, can therefore serve the same directory and add the authentication and TLS that the built-in server lacks. The built-in server is intended for local use.
+The managed server checks sessions before serving private data. The CLI and browser share a device registry. The hub saves board and device page layouts and device labels in `.devices/boards.v1.bin` outside the site directory. A four-byte revision precedes the UTF-8 JSON payload. The hub rejects stale writes.
 
 ### Dashboard assets
 
@@ -112,15 +118,15 @@ Every connection uses the [Noise](https://noiseprotocol.org/) handshake `Noise_N
 ### Known limitations
 
 - The device ID is sent unencrypted, because the hub needs it to select the key.
-- The built-in HTTP server has no authentication.
+- Foreground and static servers bypass managed authentication. Use an HTTPS reverse proxy for remote access.
 - A client without a key can occupy all 64 probe slots with slow connections.
 
 ## Design constraints
 
 | Constraint | Effect |
 | --- | --- |
-| Fixed layouts | CPU IDs, interfaces, the sample interval, and the point count determine the record size. A change requires a new data directory, so the code never migrates existing records. |
-| Versioned file names | Each file name includes its schema version, such as `live.v1.bin`. A format change creates new files and leaves old ones in place. Readers support only the current version. |
+| Fixed layouts | CPU IDs, interfaces, disks, the sample interval, and the point count determine the record size. A device change converts history at startup and archives the old files (`convert.h`). An interval or point count change requires a new data directory. |
+| Versioned file names | Each file name includes its schema version, such as `live.v2.bin`. A format change creates new files and leaves old ones in place. Readers support only the current version. Each schema change adds one `v(n-1)` to `v(n)` conversion to `convert.h`, and startup runs them in order. See [Schema policy](reference/data-formats.md#schema-policy). |
 | Bounded work | Text lines are limited to 4095 bytes. Service queries share a 100 ms budget for each publication. Network operations never block the sample loop. When the probe reaches a limit, the affected value becomes unavailable, and sampling continues. |
 | No runtime cost from refactoring | `AGENTS.md` requires that refactoring adds no CPU work, memory, or I/O. `test/overhead.py` compares the generated assembly. |
 

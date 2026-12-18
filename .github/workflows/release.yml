@@ -124,6 +124,7 @@ jobs:
 
       - name: Build and sign packages
         env:
+          APK_PRIVATE_KEY: ${{ secrets.APK_PRIVATE_KEY }}
           GPG_PRIVATE_KEY: ${{ secrets.RPM_GPG_PRIVATE_KEY }}
           GPG_KEY_ID: ${{ secrets.RPM_GPG_KEY_ID }}
           GPG_PASSPHRASE: ${{ secrets.RPM_GPG_PASSPHRASE }}
@@ -136,10 +137,16 @@ jobs:
           export GNUPGHOME="$(mktemp -d)"
           trap 'gpgconf --kill gpg-agent; rm -rf "$GNUPGHOME"' EXIT
 
+          : "${APK_PRIVATE_KEY:?Missing Alpine signing key}"
+          export APK_PRIVATE_KEY_FILE="$GNUPGHOME/toxdes.rsa"
+          (umask 077 && printf '%s\n' "$APK_PRIVATE_KEY" > "$APK_PRIVATE_KEY_FILE")
+          unset APK_PRIVATE_KEY
           printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
           unset GPG_PRIVATE_KEY
 
           uvx yesb@0.3.2 build
+          rm -f "$APK_PRIVATE_KEY_FILE"
+          unset APK_PRIVATE_KEY_FILE
           python3 .github/scripts/check_packages.py
 
           unset GPG_PASSPHRASE
@@ -211,6 +218,22 @@ jobs:
           unset GPG_PRIVATE_KEY
 
           uvx yesb@0.3.2 publish rpm
+
+      - name: Publish Alpine repository
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL: ${{ secrets.AWS_ENDPOINT_URL }}
+          AWS_BUCKET: ${{ secrets.AWS_BUCKET }}
+          APK_PRIVATE_KEY: ${{ secrets.APK_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          : "${APK_PRIVATE_KEY:?Missing Alpine signing key}"
+          key=$(mktemp "$RUNNER_TEMP/apk.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$APK_PRIVATE_KEY" > "$key"
+          unset APK_PRIVATE_KEY
+          APK_PRIVATE_KEY_FILE="$key" uvx yesb@0.3.2 publish apk
 
       - name: Publish AUR packages
         env:

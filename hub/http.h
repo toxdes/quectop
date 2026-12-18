@@ -1,4 +1,4 @@
-/* Optional static file server for DATA (--http): GET and HEAD, one response
+/* Dashboard server for DATA (--http), one response
  * per connection. Any static server can serve DATA instead. Only these URL
  * shapes map to files, so temporary and hidden files are never served:
  *   /               -> index.html
@@ -9,15 +9,18 @@
 #define CLIENT_BUFFER 2048
 #define CLIENT_TIMEOUT_NS 10000000000ULL
 
+/* GUEST is an anonymous visitor while viewer access is open. */
+enum role { ROLE_GUEST, ROLE_VIEWER, ROLE_ADMIN };
 struct client {
   long fd, file; /* file: body source when >= 0 */
   u64 deadline, offset, remaining;
   u32 have, head_bytes, head_sent;
+  enum role role;
   char *buffer; /* request, then response head */
 };
 static struct client clients[MAX_CLIENTS];
 /* Apart from the slots, so idle buffers are never touched. */
-static char client_buffers[MAX_CLIENTS][CLIENT_BUFFER];
+static char client_buffers[MAX_CLIENTS][5120];
 static u8 chunk[16384];
 static const char *cors_origin; /* --cors: Access-Control-Allow-Origin value */
 #define CORS_MAX 256
@@ -31,10 +34,13 @@ static int valid_origin(const char *s) {
   return n > 0;
 }
 
+static void cancel_upload(struct client *c);
 static void close_client(struct client *c) {
+  cancel_upload(c);
   call4(N_close, c->fd, 0, 0, 0);
   if (c->file >= 0)
     call4(N_close, c->file, 0, 0, 0);
+  crypto_wipe(c->buffer, c->have > c->head_bytes ? c->have : c->head_bytes);
   c->fd = c->file = -1;
 }
 static void accept_client(long listener) {
@@ -44,6 +50,7 @@ static void accept_client(long listener) {
   for (u32 i = 0; i < MAX_CLIENTS; ++i)
     if (clients[i].fd < 0) {
       struct client *c = &clients[i];
+      c->role = ROLE_GUEST;
       c->fd = fd;
       c->file = -1;
       c->have = c->head_bytes = c->head_sent = 0;
@@ -63,11 +70,17 @@ static void respond(struct client *c, const char *status, const char *type,
     p = append(p, "\r\nContent-Type: ");
     p = append(p, type);
   }
-  if (cors_origin) {
+  if (managed_fd >= 0 && type)
+    p = append(p, c->role == ROLE_ADMIN    ? "\r\nX-Quectop-Role: admin"
+                  : c->role == ROLE_VIEWER ? "\r\nX-Quectop-Role: viewer"
+                                           : "\r\nX-Quectop-Role: guest");
+  if (cors_origin && managed_fd < 0) {
     p = append(p, "\r\nAccess-Control-Allow-Origin: ");
     p = append(p, cors_origin);
   }
-  p = append(p, "\r\nCache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\n"
+  p = append(p, managed_fd >= 0 ? "\r\nCache-Control: no-store"
+                                : "\r\nCache-Control: no-cache");
+  p = append(p, "\r\nX-Content-Type-Options: nosniff\r\n"
                 "Content-Security-Policy: default-src 'self'; style-src 'self' "
                 "'unsafe-inline'; frame-ancestors 'none'\r\n"
                 "Referrer-Policy: no-referrer\r\nConnection: close\r\n\r\n");
@@ -149,7 +162,26 @@ static long open_http_file(char *name) {
   call4(N_close, dir, 0, 0, 0);
   return fd;
 }
+static int persist_private(const char *, const void *, u32);
+#include "session.h"
+#include "boards.h"
 static void route(struct client *c, const char *end) {
+  u32 start = (u32)(end - c->buffer) + 1;
+  if (managed_fd >= 0)
+    c->buffer[start - 1] = 0;
+  if (managed_fd >= 0 && !dashboard_access(c))
+    return;
+  if (managed_fd >= 0 && (prefix(c->buffer, "GET /boards.bin ") ||
+                          prefix(c->buffer, "POST /boards.bin "))) {
+    if (*c->buffer == 'P' &&
+        (c->role != ROLE_ADMIN ||
+         !prefix(field(c->buffer, "sec-fetch-site"), "same-origin\r\n") ||
+         !prefix(field(c->buffer, "x-quectop"), "1\r\n")))
+      respond(c, "403 Forbidden", 0, 0, 1);
+    else
+      boards_request(c, start);
+    return;
+  }
   const char *s = c->buffer;
   int head_only = prefix(s, "HEAD ");
   if (!head_only && !prefix(s, "GET ")) {
@@ -174,10 +206,15 @@ static void route(struct client *c, const char *end) {
     return;
   }
   c->file = fd;
-  respond(c, "200 OK", content_type(name, (u32)length(name)), (u32)size, head_only);
+  respond(c, "200 OK", content_type(name, (u32)length(name)), (u32)size,
+          head_only);
 }
 
 static void read_client(struct client *c) {
+  if (writer == c) {
+    read_upload(c);
+    return;
+  }
   long n = call4(N_read, c->fd, (long)(c->buffer + c->have),
                  CLIENT_BUFFER - 1 - c->have, 0);
   if (n == -4 || n == -11)
@@ -206,7 +243,8 @@ static void write_client(struct client *c) {
       bytes = c->head_bytes - c->head_sent;
     } else if (c->remaining) {
       bytes = c->remaining < sizeof(chunk) ? c->remaining : sizeof(chunk);
-      long got = file_io(N_pread, c->file, chunk, (unsigned long)bytes, c->offset);
+      long got =
+          file_io(N_pread, c->file, chunk, (unsigned long)bytes, c->offset);
       if (got <= 0) {
         close_client(c);
         return;

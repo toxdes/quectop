@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+case "$1" in
+    0) ;;
+    *) exit 0 ;;
+esac
+[ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ] || exit 0
+[ -f /etc/quectop-hub-managed/options ] || exit 0
+unit=quectop-hub.service
+[ ! -e "/etc/systemd/system/$unit" ] && [ ! -L "/etc/systemd/system/$unit" ] || exit 0
+systemctl disable --now "$unit"

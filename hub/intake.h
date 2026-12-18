@@ -10,9 +10,9 @@
 #define FRAME_TIMEOUT_NS 10000000000ULL
 #define ALL_RINGS ((1 << TIERS) - 1)
 /* Oldest probe versions this hub handles. Raise one when its handling goes. */
-#define PROTOCOL_OLDEST 3
-#define SCHEMA_OLDEST 1
-#define DISK_SCHEMA_OLDEST 1
+#define PROTOCOL_OLDEST 4
+#define SCHEMA_OLDEST 2
+#define DISK_SCHEMA_OLDEST 2
 _Static_assert(SCHEMA_OLDEST == QUECTOP_SCHEMA_VERSION &&
                    DISK_SCHEMA_OLDEST == QUECTOP_DISK_SCHEMA_VERSION,
                "an older data format needs its own replica names and decoding "
@@ -23,12 +23,13 @@ struct ring {
   u32 points, width, record_bytes, header_bytes, newest, scan_at;
 };
 struct replica_layout {
-  u32 points, interval, cores, metrics, id_bits, interfaces, frequencies,
-      frequency_bits, metadata_bytes, metadata_hash;
+  struct shape shape;
+  u32 points, interval, metrics, id_bits, metadata_bytes, metadata_hash;
 };
 /* Handshake state, mapped with the buffer so idle slots cost nothing. */
 struct greeting {
   struct noise handshake;
+  u8 enrolling, invitation[32];
   u32 publish_ms;
   u8 id_bytes, name_bytes;
   char id[HOST_ID_MAX], name[HOST_NAME_MAX];
@@ -127,17 +128,18 @@ static int on_open(struct probe *a, const u8 *p, u32 bytes) {
   struct greeting *g = a->greeting;
   u32 id_bytes = bytes > 5 ? p[5] : 0;
   u8 key[KEY_BYTES];
-  if (bytes != 6 + id_bytes || p[0] != 'Q' || p[1] != 'T' || p[2] != 'O' ||
-      p[3] != 'P' || !valid_id((const char *)p + 6, id_bytes))
+  g->enrolling = managed_fd >= 0 && bytes >= 4 && p[2] == 'E' && p[3] == 'N';
+  if (bytes != 6 + id_bytes || p[0] != 'Q' || p[1] != 'T' || (!g->enrolling && (p[2] != 'O' || p[3] != 'P')) || !valid_id((const char *)p + 6, id_bytes))
     return 0;
   memcpy(g->id, p + 6, id_bytes);
   g->id_bytes = (u8)id_bytes;
   if (!supported(g, "protocol version ", p[4], PROTOCOL_OLDEST, PROTOCOL_VERSION))
     return 0;
-  if (!device_key(g->id, id_bytes, key)) {
+  if (!device_key(g->id, id_bytes, key, g->enrolling)) {
     log_rejected(g, key_rejected);
     return 0;
   }
+  if (g->enrolling) memcpy(g->invitation, key, 32);
   noise_start(&g->handshake, p, bytes, key);
   crypto_wipe(key, sizeof(key));
   a->phase = PHASE_HANDSHAKE;
@@ -211,8 +213,8 @@ static int scan_ring(struct ring *r) {
   u32 slot = (at - r->header_bytes) / r->record_bytes;
   for (u32 k = 0; k < bytes; k += r->record_bytes, ++slot) {
     const u8 *record = scan + k;
-    u32 start = load_le32(record);
-    if (start > r->newest && start % r->width == 0 &&
+    u32 start = record_start(record, r->width);
+    if (start > r->newest &&
         start / r->width % (r->points - 1) == slot &&
         load_le32(record + r->record_bytes - 4) == hash(record, r->record_bytes - 4))
       r->newest = start;
@@ -268,26 +270,24 @@ static int prepare_ring(struct ring *r, long dir, const char *name,
   return r->fd >= 0;
 }
 
-static u32 layout_values(const struct replica_layout *l) {
-  return 10 * (l->cores + 9) + 12 + l->frequencies * l->frequency_bits +
-         28 * l->interfaces;
-}
-
 static int valid_layout(const struct replica_layout *l, const u8 *metadata) {
+  const struct shape *s = &l->shape;
   if (l->points < 16 || l->points > 10000 || l->interval < 100 ||
-      l->interval > OPTION_MAX_MS || !l->cores || l->cores > 1048576 ||
-      l->frequencies > l->cores || l->frequencies > 65535 || l->interfaces > 65535 ||
-      !l->id_bits || l->id_bits > 32 || !l->frequency_bits || l->frequency_bits > 16 ||
-      l->metrics != l->cores + 10 + l->frequencies + 2 * l->interfaces)
+      l->interval > OPTION_MAX_MS || !s->cores || s->cores > 1048576 ||
+      s->frequencies > s->cores || s->frequencies > 65535 || !l->id_bits ||
+      l->id_bits > 32 || !s->frequency_bits || s->frequency_bits > 16 ||
+      l->metrics != shape_metrics(s))
     return 0;
-  u32 at = (l->cores * l->id_bits + l->frequencies * (l->id_bits + 1) + 7) / 8;
-  if (at > l->metadata_bytes || l->metadata_bytes - at > l->interfaces * 16)
+  u32 at = (s->cores * l->id_bits + s->frequencies * (l->id_bits + 1) + 7) / 8;
+  if (at > l->metadata_bytes)
     return 0;
-  for (u32 i = 0; i < l->interfaces; ++i) {
+  /* Interface names, then drive names: each a u8 length and the bytes. */
+  for (u32 i = 0; i < s->interfaces + s->drives; ++i) {
     if (at >= l->metadata_bytes)
       return 0;
-    u32 bytes = metadata[at++];
-    if (!bytes || bytes > 15 || bytes > l->metadata_bytes - at)
+    u32 bytes = metadata[at++],
+        limit = i < s->interfaces ? INTERFACE_NAME_MAX : DRIVE_NAME_MAX;
+    if (!bytes || bytes > limit || bytes > l->metadata_bytes - at)
       return 0;
     at += bytes;
   }
@@ -295,9 +295,12 @@ static int valid_layout(const struct replica_layout *l, const u8 *metadata) {
 }
 
 static int same_layout(const struct replica_layout *a, const struct replica_layout *b) {
-  return a->points == b->points && a->interval == b->interval && a->cores == b->cores &&
-         a->metrics == b->metrics && a->id_bits == b->id_bits && a->interfaces == b->interfaces &&
-         a->frequencies == b->frequencies && a->frequency_bits == b->frequency_bits &&
+  return a->points == b->points && a->interval == b->interval &&
+         a->shape.cores == b->shape.cores && a->metrics == b->metrics &&
+         a->id_bits == b->id_bits && a->shape.interfaces == b->shape.interfaces &&
+         a->shape.drives == b->shape.drives &&
+         a->shape.frequencies == b->shape.frequencies &&
+         a->shape.frequency_bits == b->shape.frequency_bits &&
          a->metadata_bytes == b->metadata_bytes && a->metadata_hash == b->metadata_hash;
 }
 
@@ -316,8 +319,9 @@ static int on_ring(struct probe *a, const u8 *p, u32 bytes) {
                                      h + HEADER_BYTES, header_bytes - HEADER_BYTES))
     return 0;
   struct replica_layout layout = {
-      load_le32(h + 12), load_le32(h + 24), load_le32(h + 36), load_le32(h + 40),
-      load_le32(h + 48), load_le32(h + 52), h[56] | (u32)h[57] << 8, h[58],
+      {load_le32(h + 36), h[56] | (u32)h[57] << 8, h[58], h[52] | (u32)h[53] << 8,
+       h[54] | (u32)h[55] << 8},
+      load_le32(h + 12), load_le32(h + 24), load_le32(h + 40), load_le32(h + 48),
       header_bytes - HEADER_BYTES, hash(h + HEADER_BYTES, header_bytes - HEADER_BYTES)};
   if (h[59] || load_le32(h + 16) != spans[tier] ||
       !valid_layout(&layout, h + HEADER_BYTES) || (a->rings && !same_layout(&layout, &a->layout)))
@@ -329,9 +333,8 @@ static int on_ring(struct probe *a, const u8 *p, u32 bytes) {
   r->header_bytes = header_bytes;
   u64 size = header_bytes + (u64)(r->points - 1) * r->record_bytes;
   if (r->width != history_width(layout.points, layout.interval, tier) ||
-      r->record_bytes != bucket_bytes(layout.metrics, layout_values(&layout),
-                                    32 + layout.frequencies * layout.frequency_bits,
-                                    bits_needed(r->width - 1)) ||
+      r->record_bytes !=
+          tier_record_bytes(&layout.shape, tier, r->width, layout.interval) ||
       r->record_bytes > FRAME_MAX - 1 || size > RING_MAX_BYTES)
     return 0;
   if (!prepare_ring(r, a->host->dir, filenames[tier], h, size))
@@ -371,8 +374,8 @@ static int on_record(struct probe *a, const u8 *p, u32 bytes) {
   const u8 *record = p + 1;
   if (bytes != 1 + r->record_bytes)
     return 0;
-  u32 start = load_le32(record);
-  if (!start || start % r->width ||
+  u32 start = record_start(record, r->width);
+  if (!start ||
       load_le32(record + r->record_bytes - 4) != hash(record, r->record_bytes - 4))
     return 0;
   u32 links;
@@ -386,27 +389,29 @@ static int on_record(struct probe *a, const u8 *p, u32 bytes) {
 }
 
 static int compatible_live(const struct probe *a, const u8 *p, u32 bytes) {
-  u32 metadata = load_le32(p + 128);
+  u32 metadata = load_le32(p + 144);
   if (metadata > bytes - LIVE_HEADER_BYTES - 4)
     return 0;
   struct replica_layout layout = {
-      load_le32(p + 12), load_le32(p + 16), load_le32(p + 52), load_le32(p + 60),
-      load_le32(p + 56), load_le32(p + 108), load_le32(p + 120), load_le32(p + 124),
+      {load_le32(p + 52), load_le32(p + 136), load_le32(p + 140),
+       p[124] | (u32)p[125] << 8, p[126] | (u32)p[127] << 8},
+      load_le32(p + 12), load_le32(p + 16), load_le32(p + 60), load_le32(p + 56),
       metadata, hash(p + LIVE_HEADER_BYTES, metadata)};
   if (!same_layout(&layout, &a->layout))
     return 0;
-  u32 at = LIVE_HEADER_BYTES + metadata + (layout.metrics + layout_values(&layout) + 7) / 8;
+  u32 at = LIVE_HEADER_BYTES + metadata +
+           (layout.metrics + shape_values(&layout.shape) + 7) / 8;
   for (u32 i = 0; i < TIERS; ++i) {
     if (load_le32(p + 64 + 4 * i) != a->ring[i].width)
       return 0;
     at += a->ring[i].record_bytes;
   }
-  u32 pending = load_le32(p + 104), capacity = PENDING_BYTES / a->ring[0].record_bytes;
+  u32 pending = load_le32(p + 120), capacity = PENDING_BYTES / a->ring[0].record_bytes;
   if (pending > (capacity ? capacity : 1))
     return 0;
   at += pending * a->ring[0].record_bytes;
   return at < bytes - 4 && p[at] <= HOST_NAME_MAX && at + 1 + p[at] <= bytes - 4 &&
-         load_le32(p + 132) <= 65535;
+         load_le32(p + 148) <= 65535;
 }
 
 static int on_snapshot(struct probe *a, u8 type, const u8 *p, u32 bytes) {
@@ -449,6 +454,7 @@ static int on_frame(struct probe *a, u8 type, const u8 *p, u32 bytes) {
     return 1;
   }
 }
+static int claim_device(struct greeting *g, const u8 *key);
 static int on_message(struct probe *a, u8 *m, u32 bytes) {
   if (a->phase == PHASE_OPEN)
     return on_open(a, m, bytes);
@@ -456,6 +462,16 @@ static int on_message(struct probe *a, u8 *m, u32 bytes) {
     return on_handshake(a, m, bytes);
   if (!noise_open(&a->receive, 0, 0, m, bytes))
     return 0;
+  if (a->greeting->enrolling) {
+    /* Never attach an enrollment socket to a telemetry replica. */
+    if (bytes == 32 + NOISE_TAG && claim_device(a->greeting, m)) {
+      u8 ack[3 + NOISE_TAG] = {1 + NOISE_TAG, 0, 1};
+      noise_seal(&a->send, 0, 0, ack + 2, 1);
+      call6(N_send, a->fd, (long)ack, sizeof(ack), SEND_FLAGS, 0, 0);
+    }
+    crypto_wipe(m, bytes);
+    return 0;
+  }
   u32 frame = bytes - NOISE_TAG;
   return frame >= FRAME_HEADER && load_le32(m) >> 8 == frame - FRAME_HEADER &&
          (a->host || attach_host(a)) &&

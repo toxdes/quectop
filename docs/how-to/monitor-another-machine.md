@@ -1,84 +1,48 @@
 # Monitor another machine
 
-This guide connects a device to a hub that runs on another machine. The device runs `quectop`. The hub machine runs `quectop-hub`.
+Install the [service packages](run-at-boot.md). Run the following commands with administrative privileges on the indicated machines.
 
-The device must reach the hub's probe port over TCP. The hub does not connect to devices.
-
-## Create a device key
-
-1. On the hub machine, add a key for the device. Use a short name, such as `web1`:
-
-	```sh
-	quectop-hub --add-device web1
-	```
-
-	The command adds a line to `~/.config/quectop-hub/keys` and prints it:
-
-	```text
-	web1 3f9a...e1
-	```
-
-2. On the device, save that line in a file that only your user can read:
-
-	```sh
-	mkdir -p ~/.config/quectop
-	nano ~/.config/quectop/key
-	chmod 600 ~/.config/quectop/key
-	```
-
-	Treat the line like a password. Anyone who holds it can stream data as this device.
-
-### Copy the key over SSH
-
-If the device has SSH access to the hub machine, this command on the device performs both steps:
+## On the hub
 
 ```sh
-(umask 077 && ssh you@hub quectop-hub --add-device web1 > ~/.config/quectop/key)
+sudo quectop-hub up
+sudo quectop-hub add web1
 ```
 
-## Start the hub
+The first `add` asks for the hub address as reachable from the probe. Enter a hostname, an IPv4 address, or an IPv6 address in brackets, such as `[2001:db8::1]`, optionally with a port. The hub remembers it for later devices. To skip the question, supply `--advertise hub.example.com:7070` to `up` or `add`. Changing the advertised address affects future credentials. Existing probes can use `quectop set --hub HOST:PORT`.
 
-On the hub machine, listen for probes on an address that the device can reach:
+The managed listener defaults to `[::]:7070`, which accepts IPv4 and IPv6. Restrict inbound TCP 7070 to the machines or network you expect. The CLI leaves firewall rules alone. New hubs start with an empty allowlist. The managed dashboard on `127.0.0.1:7080` blocks access until you enable it. Use [nginx](serve-dashboard-with-nginx.md) for remote access or disable it with `sudo quectop-hub set --http off`.
+
+## Register a device in the dashboard
+
+If you already ran `quectop-hub add`, use that credential on the probe. Register each device once.
+
+1. After `quectop-hub up`, run `sudo quectop-hub admin enable` once. Save the printed `qtadmin_` key in a password manager.
+2. Open the hub through [HTTPS](serve-dashboard-with-nginx.md) or at `http://localhost:7080/` on the hub. Sign in with the admin key.
+3. Open **Settings** and select **Add device**. Enter a unique **Device name**, such as `web1`. Under **Hub address the device connects to**, enter the hub's address as the probe reaches it, including the port. This is not the device's own address.
+4. Select **Create command**, then **Copy** in the command box. Run it on the probe before the time shown. If the browser blocks copying, copy the selected text manually.
+5. Wait for **Connected**, then select **Open dashboard** or **Done**. Select **Sign out** when you finish.
+
+To remove access, select the device card and select **Revoke**. The hub disconnects that probe immediately and retains its history. Other probes stay connected. Reusing the ID associates the new credential with the same history.
+
+## On the probe
+
+Run the command from the dashboard or `quectop-hub add` within 10 minutes. Omit `sudo` when logged in as root.
 
 ```sh
-quectop-hub --probes 0.0.0.0:7070
+sudo quectop up --token qt2_…
 ```
 
-The hub does not start with a non-loopback `--probes` address unless the keys file exists. Open TCP port 7070 in the hub's firewall.
+Anyone with the token can claim the device first. Command arguments may appear in shell history, process listings and audit logs. To avoid this, run `sudo quectop up` and paste only the token at the hidden prompt. For automation, send the output of `quectop-hub add web1 --quiet` through a trusted pipe to `quectop up --stdin`.
 
-## Start the probe
-
-On the device, start the probe with the hub address:
-
-```sh
-quectop --hub hub.example.com:7070 --key-file ~/.config/quectop/key
-```
-
-`--hub` takes an IPv4 address or a host name, without `http://`.
+The probe generates its own permanent key. If enrollment is interrupted, retry the same command on that probe. For a pending device, select its card and select **New token**, then **Replace token**. The previous command stops working immediately.
 
 ## Check the connection
 
-The device appears in the hub's `hosts.txt` under the key's name. A `1` in the second column means that the device is connected:
+Run `sudo quectop status` on the probe and `sudo quectop-hub status` on the hub. Check the advertised hostname, firewall and port if the probe stays disconnected.
 
-```sh
-cat ~/.local/state/quectop-hub/hosts.txt
-```
+## Revoke a device
 
-If the device does not appear, read the hub's stderr. The hub logs every rejected device.
+Run `sudo quectop-hub revoke web1`. Revocation removes the key and restarts a running hub to close existing sessions. Other probes reconnect automatically. History remains available. If restart fails, stop or restart the hub before relying on disconnection.
 
-| Message | Fix |
-| --- | --- |
-| `rejected device web1: not in the keys file, or wrong key` | Check that the hub's keys file has a `web1` line. If it does, copy that line to the device again. |
-| `rejected device` followed by 32 hex digits | That ID is a machine ID, so the probe runs without `--key-file`. Add `--key-file`. |
-| `rejected device web1: protocol version 4; this hub accepts 3; upgrade the hub` | The probe is newer than the hub. Upgrade the hub. |
-| `rejected device web1: protocol version 2; this hub accepts 3; upgrade the device` | The probe is older than the hub supports. Upgrade the probe. |
-| `keys file is readable by other users; run chmod 600 on it` | Run `chmod 600` on the keys file. |
-
-## Remove a device
-
-Delete the device's line from the keys file. The next connection from that device fails. You do not need to restart the hub.
-
-## Related guides
-
-- To view the dashboard from a browser, see [Serve the dashboard with nginx](serve-dashboard-with-nginx.md).
-- To start both programs at boot, see [Run quectop at boot](run-at-boot.md).
+To replace a compromised credential, stop the probe with `down`, move its managed `.keys` and `options` together into private backup storage, then add the device again and run `up` with the original data and sampling options. Keep the same name only for the same device.

@@ -5,21 +5,30 @@
 ## Synopsis
 
 ```sh
-quectop-hub [options]
-quectop-hub --add-device NAME [--keys FILE]
+quectop-hub [status] [--user]
+quectop-hub up [options] [--advertise HOST[:PORT]] [--user] [--quiet]
+quectop-hub set [options] [--advertise HOST[:PORT]] [--user] [--quiet]
+quectop-hub add NAME [--advertise HOST[:PORT]] [--user] [--quiet]
+quectop-hub revoke NAME [--user] [--quiet]
+quectop-hub admin enable|rotate|disable|private [--user]
+quectop-hub down [--user] [--quiet]
+quectop-hub run [options]
 ```
 
-## Options
+Managed `up` listens on `[::]:7070` for authenticated probes, which also accepts IPv4. On a kernel without IPv6 it listens on `0.0.0.0:7070`. It serves HTTP on `127.0.0.1:7080`. Use `--http off` to disable HTTP and clear CORS. The system data directory defaults to `/var/lib/quectop-hub-managed/site`. Use an absolute path for custom managed storage. See [service management](../how-to/run-at-boot.md).
+
+`add` prints a command containing a single-use `qt2_HOST:PORT/NAME/HEX` token. It expires after 10 minutes. Revoke an expired invitation before adding the same name again. The first addition prompts for the advertised address unless supplied. `--quiet` prints only the credential and requires a supplied or saved address. Duplicate names fail. `revoke` removes the key and restarts a running hub to close all sessions. Other probes reconnect. Historical data remains.
+
+## Foreground options and defaults
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `--probes IPV4:PORT` | `127.0.0.1:7070` | Address for probe streams. |
-| `--http IPV4:PORT` | off | Also serve the data directory over HTTP. See [Built-in HTTP server](#built-in-http-server). |
-| `--cors ORIGIN` | off | Send `Access-Control-Allow-Origin: ORIGIN` on `--http` responses. `ORIGIN` is one origin, such as `https://example.com`, or `*`. Requires `--http`. |
+| `--probes IP:PORT` | `127.0.0.1:7070` | Address for probe streams. Write IPv6 in brackets, such as `[::]:7070`, which also accepts IPv4. |
+| `--http IP:PORT` | off | Also serve the data directory over HTTP. See [Built-in HTTP server](#built-in-http-server). |
+| `--cors ORIGIN` | off | In foreground mode, send `Access-Control-Allow-Origin: ORIGIN` on `--http` responses. `ORIGIN` is one origin, such as `https://example.com`, or `*`. Requires `--http`. |
 | `--keys FILE` | `$HOME/.config/quectop-hub/keys` | Device keys file. See [Keys file](#keys-file). |
-| `--add-device NAME` | | Add a key for `NAME` to the keys file, print the key line, and exit. |
 | `--data-dir DIR` | `$HOME/.local/state/quectop-hub` | Data directory. Created with missing parents. |
-| `--version`, `-v` | | Print `quectop-hub 0.1.0` and exit. |
+| `--version`, `-v` | | Print `quectop-hub 0.2.0` and exit. |
 | `--help` | | Print usage and exit. |
 
 ### Exit errors
@@ -45,15 +54,9 @@ NAME HEX
 
 The hub reads the file again on every new connection. An added line works for the next connection, and a deleted line stops the next connection from that device. You do not need to restart the hub.
 
-`--add-device NAME` does these steps:
+Use `up --keys /absolute/path` for a one-time import of a private foreground keys file. Managed enrollment rejects malformed lines, zero keys and duplicate names. Managed services always require a registry, including on loopback.
 
-1. Creates the file with mode `0600` when it is missing, and creates its parent directories.
-2. Locks the file.
-3. Fails if `NAME` already has a line. To replace a key, delete the line first.
-4. Appends `NAME` and a key from `getrandom`.
-5. Prints the new line to stdout and a hint to stderr.
-
-### Access rules
+### Foreground access rules
 
 The keys file decides which devices may connect:
 
@@ -73,7 +76,7 @@ The data directory is the web root.
 | --- | --- |
 | `index.html`, `style.css`, `app.js` | The dashboard. The hub installs them at startup when their revision changes. |
 | `hosts.txt` | One line for each host: `ID`, a tab, `1` or `0` for connected, a tab, and the host name. |
-| `h/ID/` | One host's replica: `1h.v1.bin`, `1d.v1.bin`, `7d.v1.bin`, `30d.v1.bin`, `90d.v1.bin`, `live.v1.bin`, and `disks.v1.bin`. |
+| `h/ID/` | One host's replica: `1h.v2.bin`, `1d.v2.bin`, `7d.v2.bin`, `30d.v2.bin`, `90d.v2.bin`, `180d.v2.bin`, `365d.v2.bin`, `live.v2.bin`, and `disks.v2.bin`. |
 | `.*` | Temporary files and the asset revision marker. Do not serve them. |
 
 ### Writes
@@ -81,10 +84,34 @@ The data directory is the web root.
 - The hub replaces snapshots and `hosts.txt` atomically.
 - It writes history buckets in place, and the dashboard checks each bucket's checksum.
 - At startup, `hosts.txt` lists hosts from earlier runs as offline until their probes connect again.
+- At startup, the hub converts each replica's version 1 files. See [Convert version 1 history](data-formats.md#convert-version-1-history).
 
 ### Asset revision
 
 The revision is the first 16 hex characters of a SHA-256 hash. The hash covers each asset's name, its byte length (little-endian), and its bytes, in the order CSS, JavaScript, HTML. It detects changed assets and is not a signature.
+
+## Managed dashboard access
+
+The managed hub denies dashboard access until you run `quectop-hub admin enable`. Each admin command restarts a running hub and briefly disconnects probes. `rotate` and `disable` also sign out all admins.
+
+| Admin command | Effect |
+| --- | --- |
+| `enable` | Print a new 256-bit admin key once and require sign-in. |
+| `rotate` | Replace a lost or compromised key. This is the only way to change the key. |
+| `private` | Require sign-in for all dashboard data. |
+| `disable` | Invalidate the key and block dashboard access. Probe collection continues. |
+
+Sign in with your admin key, open **Settings**, and select **Set password** under **Viewer access**. Viewers can read monitoring data and boards.
+
+| Viewer password | Effect |
+| --- | --- |
+| None set | Only admins can sign in. |
+| Empty | Anyone who can reach the dashboard can view it without signing in. **Sign in** opens the admin sign-in. |
+| Any other | Viewers sign in with the password. A password under 12 characters is accepted with a warning. |
+
+Changing the password or turning off viewer access signs out all viewers. These controls do not protect a separately served static directory.
+
+A sign-in lasts until **Sign out**, or until the admin key or viewer password changes. Hub restarts keep it. The hub stores the admin key digest in `.admin` and a salted Argon2id verifier, or `open`, in `.devices/.viewer`. Session cookies are keyed hashes of these verifiers, so the hub keeps no session state. Only administrators can change shared boards, list registered devices, issue credentials, or revoke them.
 
 ## Built-in HTTP server
 
@@ -92,9 +119,9 @@ The revision is the first 16 hex characters of a SHA-256 hash. The hash covers e
 
 | Property | Behavior |
 | --- | --- |
-| Methods | `GET` and `HEAD`. Any other method receives `405 Method Not Allowed`. |
+| Methods | `GET` and `HEAD` for files. The managed hub also accepts same-origin `POST` requests for sessions, boards, and devices. |
 | Connections | One response for each connection, after which the server closes the connection. The request must arrive within 10 s. |
-| Security | No authentication and no TLS. Before exposing the server, place it behind a reverse proxy. See [Serve the dashboard with nginx](../how-to/serve-dashboard-with-nginx.md). |
+| Security | Managed access controls apply only to the built-in managed server. Foreground mode has no login. Both modes need a proxy for remote HTTPS. See [Serve the dashboard with nginx](../how-to/serve-dashboard-with-nginx.md). |
 
 The server maps only these URL paths. Any other path gets `404 Not Found`.
 
@@ -139,7 +166,7 @@ A new stream for a host replaces that host's previous stream.
 
 ## Dashboard
 
-The dashboard reads `hosts.txt`, then that host's `live.v1.bin`, `disks.v1.bin`, and the selected history file.
+The dashboard reads `hosts.txt`, then that host's `live.v2.bin`, `disks.v2.bin`, and the selected history file.
 
 - The dashboard reads `hosts.txt` on every poll. When the file lists more than one host, the dashboard shows a host picker. The URL hash stores the selected host ID.
 - While its tab is visible, the dashboard polls every 15 s. It fetches a history file only when the live snapshot reports a new window.

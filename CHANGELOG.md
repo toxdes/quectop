@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.0 (unreleased)
+
+1. feat(cli) Manage the probe and hub with `up`, `down`, `status` and `set`. Bare commands show status.
+2. feat(hub) Register and revoke devices with `add NAME` and `revoke NAME`. Managed hubs require keys on every interface.
+3. feat(packaging) Ship systemd system and user units, separate service accounts and Alpine OpenRC services.
+4. breaking(cli) Use `run` before foreground options and `--data-dir` for output. Follow the [migration guide](docs/how-to/upgrade.md) to reuse existing keys and history.
+5. feat(probe) Record CPU steal, disk read and write rates, disk busy share, filesystem inodes and read-only state, and CPU use by service. Select a disk with `--drive`.
+6. feat(history) Keep up to 365 days of history, with 180d and 365d ranges. 1h windows that hold one sample store only the mean.
+7. feat(probe) Record disk latency, OOM kills and swap activity. Average CPU frequency over each interval from `time_in_state`.
+8. fix(probe) Exclude steal from CPU busy. Default `--thermal` to a CPU sensor. Peaks are stored to the sample interval.
+9. feat(history) Convert history when CPUs, interfaces or disks change, and keep the old files under `archive/`. Restart when a CPU comes online instead of stopping.
+10. breaking(protocol) Protocol v4 and schema v2. Upgrade the hub and every probe together. Both convert v1 history at startup.
+11. feat(hub) Share the dashboard with a viewer password, or with none for open read access. Sign-ins last until **Sign out** and survive hub restarts.
+12. feat(network) Support IPv6: bracketed addresses such as `[2001:db8::1]:7070`, AAAA lookups and IPv6 nameservers. Managed hubs listen on `[::]:7070` for both families.
+
 ## 0.1.0
 
 1. feat(probe) Sample CPU, memory, temperatures, network traffic, and disk I/O on Linux.

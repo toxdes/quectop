@@ -32,12 +32,13 @@ static int same_id(const char *a, u32 a_bytes, const char *b, u32 b_bytes) {
   return i == a_bytes && i == b_bytes;
 }
 /* Copies id's key; zeros when no keys file is required. 0 when id is unlisted. */
-static int device_key(const char *id, u32 id_bytes, u8 key[KEY_BYTES]) {
-  struct lines r = {.fd = openat(AT_CWD, keys_path, RDONLY | NONBLOCK, 0)};
+static int device_key(const char *id, u32 id_bytes, u8 key[KEY_BYTES], int invite) {
+  struct lines r = {
+      .fd = openat(AT_CWD, keys_path, RDONLY | NONBLOCK | NOFOLLOW, 0)};
   memset(key, 0, KEY_BYTES);
-  if (r.fd == -2 && !keys_required) /* ENOENT */
+  if (r.fd == -2 && !keys_required && managed_fd < 0) /* ENOENT */
     return 1;
-  if (r.fd >= 0 && !private_file(r.fd)) {
+  if (r.fd >= 0 && !(managed_fd >= 0 ? registry_private(r.fd) : private_file(r.fd))) {
     static const char exposed[] = PROGRAM_NAME ": " PRIVATE_KEYS_FILE "\n";
     write_all(2, exposed, sizeof(exposed) - 1);
     close_lines(&r);
@@ -46,65 +47,18 @@ static int device_key(const char *id, u32 id_bytes, u8 key[KEY_BYTES]) {
   const char *line, *listed;
   u32 n, listed_bytes;
   int found = 0;
-  while (!found && next_line(&r, &line, &n))
+  while (!found && next_line(&r, &line, &n)) {
+    if (invite) {
+      if (!invite_valid(invite_expiry(line, n)))
+        continue;
+      line += INVITE_PREFIX;
+      n -= INVITE_PREFIX;
+    }
     found = parse_key_line(line, n, &listed, &listed_bytes, key) &&
             same_id(listed, listed_bytes, id, id_bytes);
+  }
   close_lines(&r);
   if (!found)
     crypto_wipe(key, KEY_BYTES);
   return found;
-}
-
-/* --add-device: appends a fresh key line for id and prints it. */
-static void add_device(const char *id) {
-  u32 id_bytes = (u32)length(id);
-  if (!valid_id(id, id_bytes))
-    fail("--add-device needs a name of [A-Za-z0-9_.-], not starting with '.'");
-  char *slash = keys_path + length(keys_path);
-  while (slash > keys_path && *slash != '/')
-    --slash;
-  if (slash > keys_path) {
-    *slash = 0;
-    make_directories(keys_path, "cannot create keys directory");
-    *slash = '/';
-  }
-  long fd = openat(AT_CWD, keys_path, RDWR | CREATE | APPEND | NONBLOCK | NOFOLLOW, 0600);
-  check(fd, "cannot open keys file");
-  if (!private_file(fd))
-    fail(PRIVATE_KEYS_FILE);
-  check(call4(N_flock, fd, 2, 0, 0), "cannot lock keys file");
-  struct lines r = {.fd = fd};
-  const char *line, *listed;
-  u32 n, listed_bytes;
-  u8 key[KEY_BYTES];
-  while (next_line(&r, &line, &n))
-    if (parse_key_line(line, n, &listed, &listed_bytes, key) &&
-        same_id(listed, listed_bytes, id, id_bytes))
-      fail("this device already has a key; delete its line to replace it");
-  if (call4(N_getrandom, (long)key, KEY_BYTES, 0, 0) != KEY_BYTES)
-    fail("cannot read random bytes");
-  char out[1 + HOST_ID_MAX + 1 + 2 * KEY_BYTES + 1], *p = out;
-  i64 size = seek_file(fd, 0, 2);
-  u8 last = '\n';
-  if (size > 0)
-    file_io(N_pread, fd, &last, 1, (u64)size - 1);
-  if (last != '\n') /* keep a hand-edited last line separate */
-    *p++ = '\n';
-  char *start = p;
-  memcpy(p, id, id_bytes);
-  p += id_bytes;
-  *p++ = ' ';
-  for (u32 i = 0; i < KEY_BYTES; ++i) {
-    *p++ = "0123456789abcdef"[key[i] >> 4];
-    *p++ = "0123456789abcdef"[key[i] & 15];
-  }
-  *p++ = '\n';
-  write_all(fd, out, (unsigned long)(p - out));
-  check(call4(N_close, fd, 0, 0, 0), "keys file close failed");
-  write_all(1, start, (unsigned long)(p - start));
-  static const char hint[] =
-      "The key was added to the keys file. Save the line above to a file on the\n"
-      "device, restrict it with chmod 600, and run:\n"
-      "  quectop --hub HOST:PORT --key-file FILE\n";
-  write_all(2, hint, sizeof(hint) - 1);
 }

@@ -3,31 +3,103 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>quectop · resources</title>
+<title>quectop - resources</title>
 <link rel="stylesheet" href="style.css">
 <script src="app.js" defer></script>
 <header>
-    <div class="title-row">
-      <h1 id="title">quectop <span id="host"></span></h1>
-      <input id="board-name" aria-label="Board name" maxlength="40" hidden>
-      <button id="edit" class="icon" aria-label="Edit board" aria-pressed="false" hidden><span class="pencil"><!--icon:pencil--></span><span class="check"><!--icon:check--></span></button>
-      <button id="delete" class="icon" aria-label="Delete board" hidden><!--icon:trash--></button>
-      <button id="share" class="icon" aria-label="Copy link to this view" title="Copy link to this view"><!--icon:link--></button>
-      <p id="status" role="status">Waiting for data…</p>
-    </div>
+  <div class="title-row">
+    <h1 id="title">quectop <span id="host"></span></h1>
+    <input id="board-name" aria-label="Board name" maxlength="40" hidden>
+    <button id="edit" class="icon" aria-label="Edit board" aria-pressed="false" hidden><span class="pencil"><!--icon:pencil--></span><span class="check"><!--icon:check--></span></button>
+    <button id="delete" class="icon" aria-label="Delete board" hidden><!--icon:trash--></button>
+    <button id="cancel-edit" class="icon" aria-label="Cancel editing" title="Cancel" hidden><!--icon:x--></button>
+    <button id="share" class="icon" aria-label="Copy link to this view" title="Copy link to this view"><!--icon:link--></button>
+    <p id="status" role="status">Waiting for data...</p>
+  </div>
   <nav aria-label="Dashboard controls">
     <label class="sr" for="font">Font</label>
     <select id="font"><option value="mono">Mono</option><option value="sans">Sans</option></select>
     <label class="sr" for="views">View</label>
     <select id="views"></select>
     <label class="sr" for="range">History range</label>
-    <select id="range"><option value="0" selected>1h</option><option value="1">1d</option><option value="2">7d</option><option value="3">30d</option><option value="4">90d</option></select>
+    <select id="range"><option value="0" selected>1h</option><option value="1">1d</option><option value="2">7d</option><option value="3">30d</option><option value="4">90d</option><option value="5">180d</option><option value="6">365d</option></select>
     <button id="theme" class="icon" aria-label="Use dark theme" title="Change theme"><span class="moon"><!--icon:moon--></span><span class="sun"><!--icon:sun--></span></button>
+    <button id="open-settings" hidden>Settings</button>
+    <button id="account" hidden></button>
   </nav>
 </header>
 <main>
   <p id="chart-help" class="sr">Focus a chart and use Left or Right to inspect windows, Home for the oldest, End for the latest. PageUp and PageDown scroll long tooltips. Escape clears the cursor. The cursor is synchronized across charts. Vertical axes automatically fit the selected history.</p>
   <section id="tiles" class="tiles" aria-label="Measurements"></section>
 </main>
-<footer><span id="detail">Loading…</span><span>quectop</span></footer>
+<footer><span id="detail">Loading...</span><span>quectop</span></footer>
+<dialog id="settings" aria-labelledby="settings-title">
+  <div class="top">
+    <h2 id="settings-title">Settings</h2>
+    <button id="close" aria-label="Close"><!--icon:x--></button>
+  </div>
+  <div class="pane">
+    <section aria-labelledby="devices-title">
+      <div class="head">
+        <h3 id="devices-title">Devices <span id="device-count" class="hint"></span></h3>
+        <button id="add-device" class="primary">Add device</button>
+      </div>
+      <div id="enroll" class="box" hidden>
+        <form id="enroll-form">
+          <div class="fields">
+            <label>Device name<input id="device-id" required maxlength="64" autocomplete="off" spellcheck="false" placeholder="web1"></label>
+            <label>Hub address the device connects to<input id="endpoint" required maxlength="263" autocomplete="off" spellcheck="false" placeholder="monitor.example.com:7070"></label>
+          </div>
+          <div class="actions">
+            <button type="button" id="enroll-cancel">Cancel</button>
+            <button id="submit-device" class="primary">Create command</button>
+          </div>
+        </form>
+        <div id="issued" hidden>
+          <p>Run this on <code id="target-id"></code> before <span id="expiry"></span>.</p>
+          <div class="cmd"><code id="credential"></code><button type="button" id="copy">Copy</button></div>
+          <div class="head"><span id="issued-state"></span><span class="actions"><button type="button" id="done">Done</button><button type="button" id="open-device" class="primary" hidden>Open dashboard</button></span></div>
+        </div>
+      </div>
+      <ul id="device-list" class="list" aria-label="Devices"></ul>
+      <p id="device-notice" class="notice" role="status"></p>
+    </section>
+    <section aria-labelledby="boards-title">
+      <div class="head">
+        <h3 id="boards-title">Boards</h3>
+        <button id="add-board">New board</button>
+      </div>
+      <ul id="board-list" class="list" aria-label="Boards"></ul>
+      <button id="import-boards" class="link" hidden>Import boards saved in this browser</button>
+      <p id="board-notice" class="notice" role="status"></p>
+    </section>
+    <section aria-labelledby="viewer-title">
+      <div class="head">
+        <h3 id="viewer-title">Viewer access</h3>
+        <span id="viewer-state"></span>
+      </div>
+      <div id="viewer-row" class="head">
+        <p id="viewer-info" class="hint"></p>
+        <span class="acts">
+          <button id="viewer-disable" class="danger">Turn off</button>
+          <button id="viewer-change"></button>
+        </span>
+      </div>
+      <form id="viewer-form" hidden>
+        <label>Viewer password<input id="viewer-key" autocomplete="off" spellcheck="false" placeholder="Empty for no password" maxlength="128"></label>
+        <div class="actions">
+          <span id="viewer-hint" class="hint"></span>
+          <button type="button" id="viewer-cancel">Cancel</button>
+          <button class="primary">Save</button>
+        </div>
+      </form>
+      <p id="viewer-notice" class="notice" role="status"></p>
+    </section>
+    <section aria-labelledby="admin-title">
+      <h3 id="admin-title">Admin key</h3>
+      <p class="hint">To change it, run this on the hub. It prints the new key and signs out all admins.</p>
+      <div class="cmd"><code id="rotate-command">sudo quectop-hub admin rotate</code><button type="button" id="rotate-copy">Copy</button></div>
+    </section>
+  </div>
+</dialog>
 </html>

@@ -1,10 +1,10 @@
-# Hub protocol reference (v3)
+# Hub protocol reference (v4)
 
 The probe streams to the hub over one TCP connection. All integers are little-endian. `protocol.h` defines the constants, `noise.h` the handshake, `uplink.h` the probe side, and `hub/intake.h` the hub side.
 
-The hub accepts a probe whose protocol version is between its oldest supported version and its own version. This hub supports only version 3. The hub rejects other versions and logs which program to upgrade. The probe then keeps its history locally, retries, and sends the missing data once both versions match.
+The hub accepts a probe whose protocol version is between its oldest supported version and its own version. This hub supports only version 4. The hub rejects other versions and logs which program to upgrade. The probe then keeps its history locally, retries, and sends the missing data once both versions match.
 
-The data formats work the same way, but each hub currently supports only format version 1.
+The data formats work the same way, but each hub currently supports only format version 2. At startup, the hub converts version 1 replicas. See [Convert version 1 history](data-formats.md#convert-version-1-history).
 
 ## Messages
 
@@ -17,7 +17,7 @@ Every message is a `u16` length, then that many bytes. The largest message is 65
 	| Bytes | Field |
 	| --- | --- |
 	| 4 | `"QTOP"` |
-	| 1 | Protocol version, `3` |
+	| 1 | Protocol version, `4` |
 	| 1 | ID length, 1–64 |
 	| n | Host ID, `[A-Za-z0-9_.-]`, no leading dot |
 
@@ -65,13 +65,13 @@ A frame is a `u8` type, a `u24` payload length, and the payload. A frame is at m
 
 | Type | Name | Direction | Payload |
 | ---: | --- | --- | --- |
-| 2 | RING | probe to hub | `u8` tier (0–4), then the ring file's 64-byte header and device metadata. Sent once for each tier. |
-| 3 | RESUME | hub to probe | Five `u32` values: for each tier, the start of the newest valid bucket the hub holds, or `0` for none. |
+| 2 | RING | probe to hub | `u8` tier (0–6), then the ring file's 64-byte header and device metadata. Sent once for each tier. |
+| 3 | RESUME | hub to probe | Seven `u32` values: for each tier, the start of the newest valid bucket the hub holds, or `0` for none. |
 | 4 | RECORD | probe to hub | `u8` tier, then one bucket, byte for byte as the ring file stores it. |
-| 5 | LIVE | probe to hub | A complete `live.v1.bin`. |
-| 6 | DISKS | probe to hub | A complete `disks.v1.bin`. |
+| 5 | LIVE | probe to hub | A complete `live.v2.bin`. |
+| 6 | DISKS | probe to hub | A complete `disks.v2.bin`. |
 
-Tiers 0–4 are `1h`, `1d`, `7d`, `30d`, and `90d`.
+Tiers 0–6 are `1h`, `1d`, `7d`, `30d`, `90d`, `180d`, and `365d`.
 
 The hub ignores a frame of any other type, so a new optional frame type needs no new protocol version. A change to an existing frame needs one. The probe closes the connection on any frame after RESUME, so the hub must not send a new frame type to a probe of an older version.
 
@@ -79,7 +79,7 @@ The hub ignores a frame of any other type, so a new optional frame type needs no
 
 After the handshake, the two sides do these steps:
 
-1. The probe sends five RING frames.
+1. The probe sends seven RING frames.
 2. The hub checks each ring's geometry against the device layout. It scans matching rings with one link in chunks between socket polls and recreates the others.
 3. The hub sends RESUME.
 4. For each tier, the probe sends the buckets after the hub's newest, oldest first. If the hub's newest bucket is at or beyond the probe's active window, the probe resends the retained window. Buckets not yet flushed come from memory.
@@ -108,3 +108,9 @@ The hub closes the connection when it receives any of these messages:
 - Random sessions against the [`noiseprotocol`](https://pypi.org/project/noiseprotocol/) Python package, including tampered messages and wrong keys.
 
 `test/hub.py` runs a real probe against a Python hub, and a Python probe against the real hub.
+
+## Single-use enrollment
+
+Managed hubs accept a separate `QTEN` opening message with the same framing as `QTOP`. The magic is part of the Noise prologue. Only an unexpired invitation can authenticate this exchange. Ordinary replication accepts permanent keys only.
+
+The probe saves a random 32-byte device key before sending it as the first sealed payload. Under the registry lock, the hub checks the invitation and its expiry again, replaces it with the permanent key, syncs the registry and returns a sealed byte `01`. The enrollment socket then closes without attaching a replica. If the receipt is lost, the original probe can confirm its saved key through a normal authenticated handshake.

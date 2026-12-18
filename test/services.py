@@ -109,6 +109,7 @@ def main() -> None:
         write(root, "openrc/started/worker", "")
         write(root, "openrc/options/worker/child_pid", "101\n")
         write(root, "cgroup/openrc.worker/memory.current", "987654\n")
+        write(root, "cgroup/openrc.worker/cpu.stat", "usage_usec 5000000\nuser_usec 4000000\n")
         write(root, "cgroup/openrc.worker/cgroup.procs", "101\n102\n")
         write(root, "cgroup/openrc.worker/children/cgroup.procs", "102\n103\n")
         for pid in (101, 102, 103, 104):
@@ -151,9 +152,9 @@ def main() -> None:
         fixture.mkdir()
         inputs = frames(fixture, [0])
         subprocess.run(runner + [str(core), str(fixture), *map(str, inputs)], check=True)
-        snapshot = fixture / "live.v1.bin"
+        snapshot = fixture / "live.v2.bin"
         live = bytearray(snapshot.read_bytes()[:-4] + result.stdout)
-        struct.pack_into("<I", live, 132, 1)
+        struct.pack_into("<I", live, 148, 1)
         snapshot.write_bytes(live + struct.pack("<I", fnv(live)))
         (fixture / "service-entry.bin").write_bytes(result.stdout)
         subprocess.run(["bun", str(ROOT / "test/services.js"), str(fixture)], cwd=ROOT, check=True)

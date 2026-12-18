@@ -1,10 +1,10 @@
 # quectop
 
-quectop is a resource monitor for Linux. It records CPU, memory, temperature, network, disk, and service usage, and keeps up to 90 days of history. It is designed for machines with limited memory and storage, such as single-board computers.
+quectop is a resource monitor for Linux. It records CPU, memory, temperature, network, disk, and service usage, and keeps up to 365 days of history. It is designed for machines with limited memory and storage, such as single-board computers.
 
 ## Features
 
-- Each program is a single static binary of less than 100 KB. No libraries or database are required.
+- Each program is a single static binary. Sampling and replication need no libc, database or extra management daemon.
 - Each device stores its own history. A hub collects copies of the history and serves the dashboard.
 - Connections between devices and the hub are encrypted and authenticated with a per-device key.
 - Supported systems: Linux 5.1 or later on x86-64, 64-bit ARM, and 32-bit ARM (ARMv6 or later).
@@ -26,29 +26,38 @@ quectop on machine C ─┘
 
 ## Quick start
 
-These steps run the probe and the hub on the same machine.
+For an existing 0.1.0 installation, follow the [upgrade guide](docs/how-to/upgrade.md) first.
 
-1. Build both programs. The build requires a C compiler, `make`, Python 3, and [Bun](https://bun.sh):
+On Alpine, follow [Install quectop on Alpine](docs/how-to/run-at-boot.md#install-quectop-on-alpine).
 
-	```sh
-	make
-	```
+These examples assume your APT repository provides quectop 0.2.0. If your system lacks `sudo`, run the commands as root.
 
-2. Start the hub, with the dashboard on port 7080:
+Install and start the hub.
 
-	```sh
-	./quectop-hub --http 127.0.0.1:7080
-	```
+```sh
+sudo apt install quectop-hub
+sudo quectop-hub up
+sudo quectop-hub admin enable
+```
 
-3. In a second terminal, start the probe and connect it to the hub:
+Save the admin key in a password manager. [Sign in and register devices](docs/how-to/monitor-another-machine.md#register-a-device-in-the-dashboard) from the dashboard, or use the CLI below.
 
-	```sh
-	./quectop --hub 127.0.0.1:7070
-	```
+The hub accepts authenticated probes on TCP port 7070 on all IPv4 and IPv6 interfaces. The dashboard is local to the hub at <http://127.0.0.1:7080/>. To register a machine, run this on the hub and supply its reachable address when prompted.
 
-4. Open <http://127.0.0.1:7080/>. The dashboard shows the machine, and the charts fill in as the probe collects samples.
+```sh
+sudo quectop-hub add web1
+```
 
-To stop either program, press Ctrl+C. Both programs keep their data in `~/.local/state` and resume from it when they start again.
+On the machine you want to monitor, install the probe and run the command printed by the hub within 10 minutes.
+
+```sh
+sudo apt install quectop
+sudo quectop up --token qt2_…
+```
+
+Both services start at boot. Use `quectop status` or `quectop-hub status` to check them. See [service management](docs/how-to/run-at-boot.md) for OpenRC, user services and foreground use.
+
+To try both from source, run `make`, then `./quectop-hub run --http 127.0.0.1:7080` and `./quectop run --hub 127.0.0.1:7070` in separate terminals. This local demo assumes no existing foreground keys file. Stop each with Ctrl+C.
 
 ## Guides
 
@@ -75,7 +84,7 @@ To stop either program, press Ctrl+C. Both programs keep their data in `~/.local
 
 ## Limitations
 
-- The built-in dashboard server (`--http`) has no authentication. Bind it to `127.0.0.1`, or serve the dashboard through a web server with authentication and HTTPS.
-- quectop does not call `fsync`, to reduce flash wear. On power loss, history that has not yet been written is lost.
-- quectop has no configuration file. All settings are command-line options. For the list, run `quectop --help` or `quectop-hub --help`.
-- IPv6 is not supported.
+- Keep the managed dashboard on loopback and use an HTTPS proxy for remote access. Foreground and static servers bypass managed authentication.
+- History writes skip `fsync` to reduce flash wear. On power loss, history that has not yet been written is lost.
+- Managed services save settings locally. Use `set` to change them. For the list, run `quectop --help` or `quectop-hub --help`.
+- IPv6 link-local addresses with a zone, such as `fe80::1%eth0`, are not supported. The dashboard suggests only IPv4 hub addresses.

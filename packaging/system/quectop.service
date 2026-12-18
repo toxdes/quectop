@@ -1,0 +1,21 @@
+[Unit]
+Description=quectop probe
+After=time-sync.target
+Wants=time-sync.target
+
+[Service]
+User=quectop-probe
+Group=quectop-probe
+StateDirectory=quectop-managed
+StateDirectoryMode=0700
+CapabilityBoundingSet=
+ProtectSystem=full
+ExecStart=/usr/bin/quectop run --managed
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

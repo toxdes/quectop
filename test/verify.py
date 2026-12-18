@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check CPU topologies, five packed histories, precision, spikes and execution."""
+"""Check CPU topologies, seven packed histories, precision, spikes and execution."""
 import argparse
 import hashlib
 import json
@@ -11,8 +11,8 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-SPANS = (3600, 86400, 604800, 2592000, 7776000)
-FILES = ('1h.v1.bin', '1d.v1.bin', '7d.v1.bin', '30d.v1.bin', '90d.v1.bin')
+SPANS = (3600, 86400, 604800, 2592000, 7776000, 15552000, 31536000)
+FILES = tuple(f'{name}.v2.bin' for name in ('1h', '1d', '7d', '30d', '90d', '180d', '365d'))
 
 
 def fnv(data, value=2166136261):
@@ -32,33 +32,61 @@ def reader(data):
     return read
 
 
-def layout_widths(cores, frequencies, frequency_bits, interfaces):
-    return (10,) * (cores + 9) + (12,) + (frequency_bits,) * frequencies + (14,) * (2 * interfaces)
+class Shape:
+    """Metric order: cores, overall, user, system, iowait, steal, PSI cpu/memory/io,
+    drive busy, OOM kills, memory, swap, temperature, frequencies, interface rx/tx,
+    drive read/write, swap activity, drive latencies."""
 
+    def __init__(self, cores, frequencies, frequency_bits, interfaces, drives):
+        self.cores, self.drives, self.frequencies = cores, drives, frequencies
+        self.oom = cores + 8 + drives
+        self.memory = self.oom + 1
+        self.temp = self.memory + 2
+        self.network = self.temp + 1 + frequencies
+        self.drive_rates = self.network + 2 * interfaces
+        self.swap_activity = self.drive_rates + 2 * drives
+        self.latency = self.swap_activity + 1
+        self.widths = ((10,) * self.oom + (4, 10, 10, 12) + (frequency_bits,) * frequencies
+                       + (14,) * (2 * (interfaces + drives) + 1) + (9,) * drives)
 
-def record_size(width, cores, frequencies, frequency_bits, interfaces):
-    widths = layout_widths(cores, frequencies, frequency_bits, interfaces)
-    low_bits = sum(widths[cores + 7:cores + 10 + frequencies])
-    offset_bits = max(1, (width - 1).bit_length())
-    return (32 + len(widths) + 2 * sum(widths) + low_bits + len(widths) * offset_bits + 7) // 8 + 4
+    def single(self, tier, width, interval):
+        return tier == 0 and width * 1000 == interval
 
+    @staticmethod
+    def index_bits(width):
+        return (0xFFFFFFFF // width).bit_length()
 
-def unpack_record(data, width, cores, frequencies, frequency_bits, interfaces):
-    if not any(data[:4]):
-        return None
-    assert fnv(data[:-4]) == struct.unpack_from('<I', data, len(data) - 4)[0]
-    read = reader(data[:-4])
-    start = read(32)
-    widths = layout_widths(cores, frequencies, frequency_bits, interfaces)
-    valid = [read(1) for _ in widths]
-    low_from, low_to = cores + 7, cores + 10 + frequencies  # memory through frequencies
-    mean = [read(bits) for bits in widths]
-    low = [read(bits) if low_from <= k < low_to else None for k, bits in enumerate(widths)]
-    values = [mean, low, [read(bits) for bits in widths]]
-    peaks = [read(max(1, (width - 1).bit_length())) for _ in widths]
-    assert all(valid)
-    assert all(0 <= offset < width for offset in peaks)
-    return start, values, peaks
+    @staticmethod
+    def step(interval):
+        return 1 if interval < 2000 else interval // 1000
+
+    def offset_bits(self, width, interval):
+        return max(1, ((width - 1) // self.step(interval)).bit_length())
+
+    def record_size(self, tier, width, interval):
+        m, v, index = len(self.widths), sum(self.widths), self.index_bits(width)
+        if self.single(tier, width, interval):
+            return (index + m + v + 7) // 8 + 4
+        low_bits = sum(self.widths[self.memory:self.network])
+        return (index + m + 2 * v + low_bits + m * self.offset_bits(width, interval) + 7) // 8 + 4
+
+    def unpack_record(self, data, tier, width, interval):
+        if not any(data[:4]):
+            return None
+        assert fnv(data[:-4]) == struct.unpack_from('<I', data, len(data) - 4)[0]
+        read = reader(data[:-4])
+        start = read(self.index_bits(width)) * width
+        valid = [read(1) for _ in self.widths]
+        assert all(valid)
+        mean = [read(bits) for bits in self.widths]
+        lows = range(self.memory, self.network)
+        if self.single(tier, width, interval):  # One sample: minimum and maximum equal the mean.
+            return start, [mean, [mean[k] if k in lows else None for k in range(len(mean))], mean], [0] * len(mean)
+        low = [read(bits) if k in lows else None for k, bits in enumerate(self.widths)]
+        values = [mean, low, [read(bits) for bits in self.widths]]
+        peaks = [read(self.offset_bits(width, interval)) * self.step(interval) for _ in self.widths]
+        assert all(0 <= offset < width for offset in peaks)
+        return start, values, peaks
 
 
 def wait_live(process, path, minimum_generated_ms=0):
@@ -68,7 +96,7 @@ def wait_live(process, path, minimum_generated_ms=0):
             raise AssertionError(process.stderr.read().decode())
         if path.exists():
             data = path.read_bytes()
-            if len(data) >= 148 and fnv(data[:-4]) == struct.unpack_from('<I', data, len(data) - 4)[0]:
+            if len(data) >= 160 and fnv(data[:-4]) == struct.unpack_from('<I', data, len(data) - 4)[0]:
                 if struct.unpack_from('<Q', data, 24)[0] >= minimum_generated_ms:
                     return data
         time.sleep(0.02)
@@ -83,7 +111,7 @@ def check_data_directory(command, root):
                                (['--data-dir', str(explicit)], explicit),
                                (['--data-dir', str(explicit)], explicit),
                                (['--data-dir', 'relative/nested/'], root / 'relative/nested')):
-        snapshot = directory / 'live.v1.bin'
+        snapshot = directory / 'live.v2.bin'
         minimum_generated_ms = (struct.unpack_from('<Q', snapshot.read_bytes(), 24)[0] + 1
                                 if snapshot.exists() else 0)
         process = subprocess.Popen(command + options, cwd=root, env=env,
@@ -115,7 +143,7 @@ def check_data_directory(command, root):
 
 
 def check_temporary_files(command, root):
-    names = ('live.v1.bin', 'disks.v1.bin')
+    names = ('live.v2.bin', 'disks.v2.bin')
     for kind in ('hardlink', 'fifo'):
         directory = root / kind
         directory.mkdir()
@@ -132,7 +160,7 @@ def check_temporary_files(command, root):
         process = subprocess.Popen(command + ['--data-dir', str(directory)],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
-            wait_live(process, directory / 'live.v1.bin')
+            wait_live(process, directory / 'live.v2.bin')
         finally:
             process.terminate()
             process.communicate(timeout=5)
@@ -142,8 +170,9 @@ def check_temporary_files(command, root):
 
 def frames(directory, ids):
     baseline = [[1000, 0, 1000, 1000, 0, 0, 0, 0] for _ in ids]
+    # Odd CPUs lose 100 ticks to steal, which counts as neither busy nor idle.
     deltas = [[90, 0, 0, 10, 0, 0, 0, 0] if i % 2 == 0
-              else [0, 0, 10, 880, 10, 0, 0, 0] for i in range(len(ids))]
+              else [0, 0, 10, 780, 10, 0, 0, 100] for i in range(len(ids))]
     paths = []
     for step in range(4):
         counters = [[a + step * b for a, b in zip(base, delta)]
@@ -167,15 +196,15 @@ let decoderCount=0;
 globalThis.TextDecoder=class extends NativeTextDecoder{constructor(...args){super(...args);decoderCount++;}};
 const api=require('./web/codec.js');
 const read=name=>{const b=fs.readFileSync(process.argv.at(-1)+'/'+name);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);};
-const live=api.decodeLive(read('live.v1.bin')),n=live.cores;
+const live=api.decodeLive(read('live.v2.bin')),n=live.cores;
 if(decoderCount!==1)throw Error('extra live snapshot decoder');
 if(live.hostname!==require('os').hostname())throw Error('host name: '+live.hostname);
 if(live.latest[live.format.temp]!==54.2||live.interfaces&&(live.latest[live.format.network]!==8500000||live.latest[live.format.network+1]!==100000))throw Error('precision');
-for(let i=0;i<5;i++){
- const name=['1h.v1.bin','1d.v1.bin','7d.v1.bin','30d.v1.bin','90d.v1.bin'][i];
+for(let i=0;i<7;i++){
+ const name=['1h','1d','7d','30d','90d','180d','365d'][i]+'.v2.bin';
  const rows=api.decodeHistory(read(name),i,live);
  const combined=rows.concat(live.active[i]?[live.active[i]]:[],i===0?live.pending:[]);
- const spike=combined.find(r=>r.max[0]===100&&r.peak[0]===1700019050000);
+ const spike=combined.find(r=>r.max[0]===100&&r.peak[0]>1700039045000&&r.peak[0]<=1700039050000);
  if(!spike)throw Error('spike or peak time lost: '+name);
  if(!rows.length)throw Error('no committed records');
  const bad=read(name),bytes=new Uint8Array(bad),at=64+live.metadataBytes+Math.floor(rows[0].start/1000/live.widths[i])%999*live.sizes[i];
@@ -184,7 +213,7 @@ for(let i=0;i<5;i++){
  if(api.decodeHistory(bad,i,live).length!==rows.length-1||api.skipped!==damaged+1)throw Error('corrupt record recovery');
 }
 if(!live.pending.length)throw Error('pending one-hour windows absent');
-console.log('C/JS precision, five histories, pending data and corruption checks: '+n+' CPUs');
+console.log('C/JS precision, seven histories, pending data and corruption checks: '+n+' CPUs');
 '''
 
 
@@ -236,38 +265,42 @@ def main():
             cores = len(ids)
             total = 0
             history_digest = hashlib.sha256()
-            live = (case / 'live.v1.bin').read_bytes()
-            interfaces = struct.unpack_from("<I", live, 108)[0]
-            frequencies, frequency_bits, metadata_bytes = struct.unpack_from("<3I", live, 120)
-            expected_metrics = cores + 10 + frequencies + 2 * interfaces
-            value_bits = sum(layout_widths(cores, frequencies, frequency_bits, interfaces))
-            cpu_id_bits = struct.unpack_from('<I', live, 56)[0]
-            at = 144 + metadata_bytes + (expected_metrics + value_bits + 7) // 8
+            live = (case / 'live.v2.bin').read_bytes()
+            interfaces, drives = struct.unpack_from('<2H', live, 124)
+            frequencies, frequency_bits, metadata_bytes = struct.unpack_from('<3I', live, 136)
+            assert drives == 1
+            shape = Shape(cores, frequencies, frequency_bits, interfaces, drives)
+            expected_metrics = len(shape.widths)
+            at = 160 + metadata_bytes + (expected_metrics + sum(shape.widths) + 7) // 8
             active = []
-            for i in range(5):
+            for i in range(len(SPANS)):
                 w = struct.unpack_from('<I', live, 64 + i * 4)[0]
-                size = record_size(w, cores, frequencies, frequency_bits, interfaces)
-                active.append(unpack_record(live[at:at + size], w, cores, frequencies, frequency_bits, interfaces))
+                size = shape.record_size(i, w, 5000)
+                active.append(shape.unpack_record(live[at:at + size], i, w, 5000))
                 at += size
             for index, name in enumerate(FILES):
                 data = (case / name).read_bytes()
                 history_digest.update(data)
                 version, points, span, width, interval, size, tier, n, metrics, header, id_bits = struct.unpack_from('<11I', data, 8)
-                assert (version, points, span, interval, tier, n, metrics) == (1, 1000, SPANS[index], 5000, index, cores, expected_metrics)
+                assert (version, points, span, interval, tier, n, metrics) == (2, 1000, SPANS[index], 5000, index, cores, expected_metrics)
                 assert fnv(data[64:header], fnv(data[:60])) == struct.unpack_from('<I', data, 60)[0]
+                assert struct.unpack_from('<3HB', data, 52) == (interfaces, drives, frequencies, frequency_bits)
+                assert size == shape.record_size(index, width, interval)
                 read_ids = reader(data[64:header])
                 assert [read_ids(id_bits) for _ in ids] == ids
                 assert len(data) == header + 999 * size
                 total += len(data)
-                records = [unpack_record(data[at:at + size], width, cores, frequencies, frequency_bits, interfaces)
+                records = [shape.unpack_record(data[at:at + size], index, width, interval)
                            for at in range(header, len(data), size)]
                 records = [record for record in records if record]
-                spike = [record for record in records + ([active[index]] if active[index] else []) if record[1][2][0] == 1000 and record[0] + record[2][0] == 1700019050]
+                # Peak offsets count 5 s steps, so the spike reads up to 4 s early.
+                spike = [record for record in records + ([active[index]] if active[index] else [])
+                         if record[1][2][0] == 1000 and 1700039046 <= record[0] + record[2][0] <= 1700039050]
                 assert len(spike) == 1, (cores, name, 'recent spike lost')
                 for _, values, _ in records:
-                    assert all(row[cores + 9] == 2048 + 542 for row in values)
-                    for interface_index in range(interfaces):
-                        rx = cores + 10 + frequencies + 2 * interface_index
+                    assert all(row[shape.temp] == 2048 + 542 for row in values)
+                    for rate_index in range(interfaces + drives):
+                        rx = shape.network + 2 * rate_index
                         assert values[1][rx] is None and values[1][rx + 1] is None
                         assert all(row[rx] == 850 | (2 << 10) | (2 << 12) for row in (values[0], values[2]))
                         assert all(row[rx + 1] == 100 | (1 << 12) for row in (values[0], values[2]))
@@ -288,9 +321,10 @@ def main():
         for command_index, command in enumerate([] if args.fixtures_only else commands):
             startup = temp / f'startup-{command_index}'
             startup.mkdir()
+            command = command + ["run"]
             check_data_directory(command, startup)
             check_temporary_files(command, startup)
-            executable = Path(command[-1]).read_bytes()
+            executable = Path(command[-2]).read_bytes()
             elf64 = executable[4] == 2
             phoff = struct.unpack_from('<Q' if elf64 else '<I', executable, 32 if elf64 else 28)[0]
             phsize, phcount = struct.unpack_from('<HH', executable, 54 if elf64 else 42)
@@ -302,29 +336,37 @@ def main():
             output.mkdir()
             live_dir = output / 'ram'
             live_dir.mkdir()
-            cli = command + ['--output', str(output), '--live-dir', str(live_dir),
+            cli = command + ['--data-dir', str(output), '--live-dir', str(live_dir),
                              '--interval-ms', '100', '--publish-ms', '200', '--interface', 'lo']
             process = subprocess.Popen(cli, stderr=subprocess.PIPE)
             try:
-                first = wait_live(process, live_dir / 'live.v1.bin')
+                first = wait_live(process, live_dir / 'live.v2.bin')
                 assert not any((output / name).exists() for name in ('index.html', 'app.js', 'style.css'))
                 generated = struct.unpack_from('<Q', first, 24)[0]
-                later = wait_live(process, live_dir / 'live.v1.bin', generated + 200)
-                assert not (output / 'live.v1.bin').exists()
+                later = wait_live(process, live_dir / 'live.v2.bin', generated + 200)
+                assert not (output / 'live.v2.bin').exists()
                 cores, id_bits, metrics = struct.unpack_from('<3I', later, 52)
                 assert cores == sum(line.startswith('cpu') and line[3:4].isdigit()
                                     for line in Path('/proc/stat').read_text().splitlines())
-                metadata_bytes = struct.unpack_from("<I", later, 128)[0]
-                read = reader(later[144 + metadata_bytes:])
+                drives = struct.unpack_from('<H', later, 126)[0]
+                metadata_bytes = struct.unpack_from('<I', later, 144)[0]
+                read = reader(later[160 + metadata_bytes:])
                 valid = [read(1) for _ in range(metrics)]
-                assert all(valid[:cores + 4]) and valid[cores + 7]  # CPU, aggregate, iowait and RAM.
+                assert all(valid[:cores + 5]) and valid[cores + 8 + drives]  # CPU, aggregate, iowait, steal and RAM.
                 if Path('/proc/pressure/io').exists():
-                    assert all(valid[cores + 4:cores + 7]), 'PSI stall shares'
+                    assert all(valid[cores + 5:cores + 8]), 'PSI stall shares'
+                # Stop before the 60-second flush while a completed window is buffered.
+                snapshot = wait_live(process, live_dir / 'live.v2.bin', generated + 4500)
+                assert struct.unpack_from('<I', snapshot, 120)[0] > 0
+                ring = output / '1h.v2.bin'
+                before_stop = ring.read_bytes()
                 conflict = subprocess.run(cli, capture_output=True, timeout=5)
                 assert conflict.returncode == 1 and b'quectop: another quectop owns' in conflict.stderr
             finally:
                 process.terminate()
                 process.wait(timeout=5)
+            assert process.returncode == 0
+            assert ring.read_bytes() != before_stop, 'SIGTERM lost buffered history'
             bad = subprocess.run(cli + ['--points', '500'], capture_output=True, timeout=5)
             assert bad.returncode == 1 and b'configuration differs' in bad.stderr
         print(json.dumps({'fixture_target': args.fixture_target,

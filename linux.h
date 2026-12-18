@@ -46,7 +46,9 @@ enum {
   N_getrandom = 318,
   N_statx = 332,
   N_clock_adjtime = 305,
-  N_mprotect = 10
+  N_mprotect = 10,
+  N_execve = 59,
+  N_linkat = 265
 };
 static inline long call4(long n, long a, long b, long c, long d) {
   register long r10 __asm__("r10") = d;
@@ -103,7 +105,9 @@ enum {
   N_getrandom = 278,
   N_statx = 291,
   N_clock_adjtime = 266,
-  N_mprotect = 226
+  N_mprotect = 226,
+  N_execve = 221,
+  N_linkat = 37
 };
 static inline long call4(long n, long a, long b, long c, long d) {
   register long x8 __asm__("x8") = n;
@@ -170,7 +174,9 @@ enum {
   N_getrandom = 384,
   N_statx = 397,
   N_clock_adjtime = 405, /* clock_adjtime64 */
-  N_mprotect = 125
+  N_mprotect = 125,
+  N_execve = 11,
+  N_linkat = 330
 };
 static inline long call4(long n, long a, long b, long c, long d) {
   register long r7 __asm__("r7") = n;

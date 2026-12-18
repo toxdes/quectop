@@ -18,7 +18,7 @@ enum service_flag {
   SERVICE_STATUS_MASK = 7,
   SERVICE_HAS_MEMORY = 8,
   SERVICE_HAS_UPTIME = 16,
-  SERVICE_HAS_MAPPED = 32,
+  SERVICE_HAS_DETAIL = 32,
   SERVICE_IS_OPENRC = 64,
   SERVICE_PROCESS_AGE = 128
 };
@@ -32,7 +32,9 @@ enum service_metric {
   SERVICE_MAPPED_COUNT
 };
 #define SERVICE_MAPPED_ALL ((1U << SERVICE_MAPPED_COUNT) - 1)
-#define SERVICE_ENTRY_OVERHEAD (1 + 4 * 10 + 1 + (4 * 17 + 7) / 8)
+#define SERVICE_DETAIL_CPU 64 /* detail mask bit after the mapped figures */
+/* Flags, four u64 varints, detail mask, CPU varint and four 17-bit values. */
+#define SERVICE_ENTRY_OVERHEAD (1 + 4 * 10 + 1 + 10 + (4 * 17 + 7) / 8)
 static enum service_backend service_backend;
 static const char *services_option;
 static char **service_names, *service_strings;
@@ -43,11 +45,16 @@ static u32 service_first;
 static u64 service_deadline;
 
 struct service_observation {
-  u64 memory, uptime;
+  u64 memory, uptime, cpu_usec; /* cpu_usec: cgroup usage when cpu_valid */
   u64 mapped[SERVICE_MAPPED_COUNT]; /* KiB, indexed by service_metric. */
   u8 mapped_valid;
-  u8 flags;
+  u8 flags, cpu_valid;
 };
+/* Previous cgroup CPU usage per service; at_us is 0 without a baseline. */
+struct service_cpu {
+  u64 usage_usec, at_us;
+};
+static struct service_cpu *service_cpu;
 
 static int service_exists(long directory, const char *name) {
   if (clock_ns(1) >= service_deadline)
@@ -220,6 +227,15 @@ static long service_openrc_group(const char *name, char *path, u32 capacity,
 
 #include "service_memory.h"
 
+/* cgroup v2 cpu.stat leads with usage_usec, even without the cpu controller. */
+static void observe_service_cpu(long group, struct service_observation *row) {
+  const char *s = service_read(group, "cpu.stat");
+  if (s && prefix(s, "usage_usec ")) {
+    s += 11;
+    row->cpu_valid = (u8)number(&s, &row->cpu_usec);
+  }
+}
+
 static void observe_openrc(const char *name, struct service_observation *row) {
   row->flags = SERVICE_IS_OPENRC;
   if (clock_ns(1) >= service_deadline)
@@ -280,6 +296,7 @@ static void observe_openrc(const char *name, struct service_observation *row) {
         service_counter(group, "memory.usage_in_bytes", &row->memory))
       row->flags |= SERVICE_HAS_MEMORY;
     observe_service_memory(group, membership, legacy, row);
+    observe_service_cpu(group, row);
     call4(N_close, group, 0, 0, 0);
   }
   if (!(row->flags & SERVICE_HAS_MEMORY) &&
@@ -338,6 +355,7 @@ static void observe_systemd(const char *name, struct service_observation *row) {
       openat(service_cgroups, group_path + 1, RDONLY | DIRECTORY | NOFOLLOW, 0);
   if (group >= 0) {
     observe_service_memory(group, group_path, 0, row);
+    observe_service_cpu(group, row);
     call4(N_close, group, 0, 0, 0);
   }
 }
@@ -369,16 +387,20 @@ static u32 service_pack(u64 kib) {
     ++unit;
   }
 }
+/* cpu is in 0.1% steps of one CPU, used only with SERVICE_DETAIL_CPU. */
 static u32 encode_service(u8 *dest, const char *name,
-                          struct service_observation *row) {
+                          struct service_observation *row, int has_cpu,
+                          u64 cpu) {
   u32 n = (u32)length(name), at = 0;
   u8 mask = row->mapped_valid;
   for (u32 i = SERVICE_USS; i < SERVICE_MAPPED_COUNT; ++i)
     if (!(mask & (1U << SERVICE_PSS)) ||
         row->mapped[i] > row->mapped[SERVICE_PSS])
       mask &= (u8) ~(1 << i);
+  if (has_cpu)
+    mask |= SERVICE_DETAIL_CPU;
   dest[at++] = (u8)n;
-  dest[at++] = row->flags | (mask ? SERVICE_HAS_MAPPED : 0);
+  dest[at++] = row->flags | (mask ? SERVICE_HAS_DETAIL : 0);
   memcpy(dest + at, name, n);
   at += n;
   if (row->flags & SERVICE_HAS_MEMORY)
@@ -387,6 +409,8 @@ static u32 encode_service(u8 *dest, const char *name,
     at = service_varint(dest, at, row->uptime);
   if (mask) {
     dest[at++] = mask;
+    if (has_cpu)
+      at = service_varint(dest, at, cpu);
     for (u32 i = SERVICE_RSS; i <= SERVICE_PSS; ++i)
       if (mask & (1 << i))
         at = service_varint(dest, at, row->mapped[i]);
@@ -409,7 +433,8 @@ static u32 encode_services(u8 *dest) {
     service_connect();
   u32 at = 0;
   for (u32 i = 0; i < service_count; ++i) {
-    const char *name = service_names[(service_first + i) % service_count];
+    u32 index = (service_first + i) % service_count;
+    const char *name = service_names[index];
     struct service_observation row = {0};
     row.flags = service_backend == SERVICE_OPENRC ? SERVICE_IS_OPENRC : 0;
     if (clock_ns(1) < service_deadline) {
@@ -418,7 +443,18 @@ static u32 encode_services(u8 *dest) {
       else if (service_backend == SERVICE_OPENRC)
         observe_openrc(name, &row);
     }
-    at += encode_service(dest + at, name, &row);
+    /* Average use since this service's previous reading. */
+    struct service_cpu *c = &service_cpu[index];
+    u64 now = clock_ns(1) / 1000, cpu = 0;
+    int has_cpu = 0;
+    if (row.cpu_valid && c->at_us && now > c->at_us &&
+        row.cpu_usec >= c->usage_usec) {
+      cpu = (row.cpu_usec - c->usage_usec) * 1000 / (now - c->at_us);
+      has_cpu = 1;
+    }
+    c->usage_usec = row.cpu_usec;
+    c->at_us = row.cpu_valid ? now : 0;
+    at += encode_service(dest + at, name, &row, has_cpu, cpu);
   }
   service_first = (service_first + 1) % service_count;
   return at;

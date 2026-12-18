@@ -1,122 +1,85 @@
 # Run quectop at boot
 
-quectop has no service files of its own. This guide adds systemd units for the probe and the hub. Both run as a system user named `quectop`.
+Use the packages for your distribution. The package supplies the service definition. Installing it alone leaves a new service stopped. Run `up` as root, with `sudo`, `doas` or a root shell. See [Monitor another machine](monitor-another-machine.md) for enrollment.
 
-## Install the binaries
+| System | Installation | Service manager |
+| --- | --- | --- |
+| Debian, Ubuntu | `apt install quectop` | systemd |
+| Fedora | `dnf install quectop` | systemd |
+| Arch | Install `quectop`, `quectop-bin` or `quectop-git` from the AUR | systemd |
+| Alpine | [Install from the Alpine repository](#install-quectop-on-alpine) | OpenRC |
 
-On each machine, copy the binaries to `/usr/local/bin`:
+Install `quectop` on each machine you monitor. Install `quectop-hub` on the dashboard host. The hub depends on the probe package. The probe stays stopped until you run `quectop up`.
 
-```sh
-sudo install -m 755 quectop /usr/local/bin/
-sudo install -m 755 quectop-hub /usr/local/bin/   # hub machine only
-```
+## Install quectop on Alpine
 
-## Create the user
+Use Alpine with OpenRC on `x86_64` or `aarch64`. These commands require the first signed 0.2.0 release. Until then, [build and test the packages locally](publish-a-release.md#local-checks).
 
-```sh
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin quectop
-```
-
-## Run the hub
-
-1. Create the keys file and add a key for each device:
-
-	```sh
-	sudo install -d -o quectop -m 700 /etc/quectop-hub
-	sudo -u quectop quectop-hub --keys /etc/quectop-hub/keys --add-device web1
-	```
-
-2. Create `/etc/systemd/system/quectop-hub.service`:
-
-	```ini
-	[Unit]
-	Description=quectop hub
-
-	[Service]
-	User=quectop
-	ExecStart=/usr/local/bin/quectop-hub --data-dir /var/lib/quectop-hub/site --keys /etc/quectop-hub/keys --probes 0.0.0.0:7070
-	StateDirectory=quectop-hub
-	Restart=always
-	RestartSec=5
-
-	[Install]
-	WantedBy=multi-user.target
-	```
-
-	`StateDirectory` makes systemd create `/var/lib/quectop-hub` for the `quectop` user. The keys file stays outside the data directory, so a web server never serves it.
-
-3. Start the hub:
-
-	```sh
-	sudo systemctl daemon-reload
-	sudo systemctl enable --now quectop-hub
-	```
-
-## Run the probe
-
-1. Save the device's key line, so that only the `quectop` user can read it:
-
-	```sh
-	sudo install -d -o quectop -m 700 /etc/quectop
-	sudo install -o quectop -m 600 /dev/null /etc/quectop/key
-	sudo nano /etc/quectop/key
-	```
-
-2. Create `/etc/systemd/system/quectop.service`:
-
-	```ini
-	[Unit]
-	Description=quectop probe
-	After=time-sync.target
-	Wants=time-sync.target
-
-	[Service]
-	User=quectop
-	ExecStart=/usr/local/bin/quectop --data-dir /var/lib/quectop --hub hub.example.com:7070 --key-file /etc/quectop/key
-	StateDirectory=quectop
-	Restart=always
-	RestartSec=5
-
-	[Install]
-	WantedBy=multi-user.target
-	```
-
-	The probe retries the hub on its own, so the unit does not wait for the network. The unit waits for `time-sync.target`, so that history is recorded with a correct clock.
-
-3. Make `time-sync.target` wait until NTP has synchronized the clock. With `systemd-timesyncd`, enable `systemd-time-wait-sync.service`:
-
-	```sh
-	sudo systemctl enable systemd-time-wait-sync.service
-	```
-
-	With chrony, enable `chrony-wait.service` instead.
-
-4. Limit the wait to 2 minutes. `systemd-time-wait-sync.service` waits without a limit by default, so a device without network access would never start the probe. Create a drop-in with `sudo systemctl edit systemd-time-wait-sync.service`, with this content:
-
-	```ini
-	[Service]
-	TimeoutStartSec=2min
-	```
-
-	If the clock is still unsynchronized after the limit, the probe starts and does not overwrite stored history. See [Clock changes](../reference/probe.md#clock-changes).
-
-5. Start the probe:
-
-	```sh
-	sudo systemctl daemon-reload
-	sudo systemctl enable --now quectop
-	```
-
-## Check the services
+Run the following commands once as root on each machine. If you already trust the Toxdes Alpine repository, skip this step.
 
 ```sh
-systemctl status quectop quectop-hub
-journalctl -u quectop-hub -f
+repo=https://packages.toxdes.com/alpine
+key=/etc/apk/keys/toxdes.rsa.pub
+tmp=$(mktemp) &&
+	wget -O "$tmp" "$repo/toxdes.rsa.pub" &&
+	chmod 644 "$tmp" &&
+	mv "$tmp" "$key" &&
+	{ grep -Fxq "$repo" /etc/apk/repositories || echo "$repo" >> /etc/apk/repositories; } &&
+	apk update
 ```
 
-The hub logs rejected devices to the journal.
+### On the hub
 
-## Related guides
+```sh
+apk add quectop-hub
+quectop-hub up
+quectop-hub admin enable
+quectop-hub add web1
+```
 
-- To track service memory, the probe may need more access. See [Track service memory](track-service-memory.md).
-- To change options later, edit `ExecStart`, then run `sudo systemctl daemon-reload` and `sudo systemctl restart quectop`.
+Enter the address the probe can reach. Keep the device credential private.
+
+### On the probe
+
+```sh
+apk add quectop
+quectop up
+```
+
+Paste the credential at the hidden prompt. Run `quectop status` and check that the connection shows `connected`. See [Monitor another machine](monitor-another-machine.md) for network settings.
+
+## Lifecycle
+
+Both programs accept the same service commands. Replace `quectop` below with `quectop-hub` for the hub.
+
+- `quectop status` shows service and boot state. Run as administrator for connection and settings details.
+- `quectop up` enables automatic startup and starts the service. Repeating it reuses the saved settings.
+- `quectop set --publish-ms 60000` updates a probe. A changed configuration restarts a running service and leaves a stopped service stopped.
+- `quectop down` stops and disables the service. It keeps settings, keys and data.
+
+The CLI exits after contacting the service manager. It waits up to five seconds for readiness after startup. A pending probe keeps sampling and retries the hub automatically. On a manager timeout, check status before retrying. Use `journalctl -u quectop` on systemd or `rc-service quectop status` on OpenRC.
+
+## Accounts and storage
+
+| Program | Account | Settings and credentials | Default data |
+| --- | --- | --- | --- |
+| Probe | `quectop-probe` | `/etc/quectop-managed` | `/var/lib/quectop-managed` |
+| Hub | `quectop-hub` | `/etc/quectop-hub-managed` | `/var/lib/quectop-hub-managed/site` |
+
+On systemd the package supplies sysusers and tmpfiles rules. On OpenRC the first `up` prepares the account and directories. Reserve each service account and group for its program. Root owns the system settings, the admin verifier, and the probe key. The hub can update its registry and shared boards inside `/etc/quectop-hub-managed/.devices/`. Keep keys outside the dashboard directory. Custom data directories must be writable by the corresponding account.
+
+To clear an optional setting such as `--services`, `--live-dir` or `--cors`, stop the service with `down`. Back up the managed `options` file privately, remove the corresponding line, preserve ownership and permissions, then run `up`. Leave the history layout and `.keys` unchanged. See [credential replacement](monitor-another-machine.md#revoke-a-device) for re-enrollment.
+
+## Without root
+
+With a systemd user manager and the packaged user units, add `--user` to each administration command, including `add`. The service runs as your account. It starts at login unless lingering is enabled. User settings live under `~/.config/PROGRAM-managed` and data under `~/.local/state/PROGRAM-managed`, with a `site` subdirectory for the hub. Substitute the binary name for `PROGRAM`.
+
+## Other supervisors and standalone binaries
+
+Use `quectop run` or `quectop-hub run` with explicit options under your supervisor. Run each as an unprivileged account. Configure restart and boot behavior there. Foreground commands ignore managed settings. See the [probe](../reference/probe.md) and [hub](../reference/hub.md) references.
+
+## Access and removal
+
+The probe account needs search permission on every directory leading to a `--disk` path. Paths inside private home directories may be inaccessible.
+
+Run `quectop down` or `quectop-hub down` before removing an Alpine or Arch package. For user services, run the corresponding command with `--user` before removing any package. DEB and RPM removal stops and disables managed system services. Settings, credentials and history remain on disk.

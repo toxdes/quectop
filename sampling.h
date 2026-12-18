@@ -1,17 +1,27 @@
 /* Device discovery, counter baselines, and resource sampling. */
 enum counter_state { COUNTER_BASELINE = 1, COUNTER_SEEN = 2 };
 struct cpu_counters {
-  u64 total, idle, iowait;
+  u64 total, idle, iowait, steal;
 };
-_Static_assert(sizeof(struct cpu_counters) == 3 * sizeof(u64),
+_Static_assert(sizeof(struct cpu_counters) == 4 * sizeof(u64),
                "CPU baseline storage size");
 struct net_state {
   u64 previous[2];
   char name[16];
   u8 state;
 };
+/* From /proc/diskstats: bytes read, bytes written, busy ms, completed I/Os
+ * and ms spent on them. */
+struct drive_state {
+  u64 previous[5];
+  char name[DRIVE_NAME_MAX + 1];
+  u8 state;
+};
+/* stats is cpufreq's time_in_state, which yields the interval's average;
+ * without it, fd is a point reading. */
 struct frequency {
-  long fd;
+  long fd, stats;
+  u64 time, weighted;
   u32 cpu;
   u8 hardware;
 };
@@ -20,12 +30,14 @@ static u8 *cpu_state;
 static struct cpu_counters *previous_core;
 static struct net_state *networks;
 static struct frequency *frequencies;
-static u32 interface_count, frequency_count;
-static const char *interface;
+static struct drive_state *drives;
+static u32 interface_count, frequency_count, drive_count;
+static const char *interface, *drive_option;
 static u64 previous_cpu[8], previous_pressure[3], last_mono, memory_kib,
-    swap_kib;
-static int aggregate_valid;
-static u8 pressure_seen;
+    swap_kib, previous_oom, previous_swapped, page_bytes = 4096;
+static int aggregate_valid, cpu_added;
+static u8 pressure_seen, vmstat_seen;
+static long vmstat_fd = -1;
 
 static void frequency_path(char *dest, u32 cpu, const char *name) {
   const char base[] = "/sys/devices/system/cpu/cpu";
@@ -51,6 +63,17 @@ static int frequency_probe(u32 cpu, struct frequency *out, u32 *maximum) {
   if (out) {
     out->cpu = cpu;
     out->hardware = 1;
+    out->time = out->weighted = 0;
+    frequency_path(path, cpu, "stats/time_in_state");
+    out->stats = openat(AT_CWD, path, RDONLY, 0);
+    if (out->stats >= 0 && read_proc(out->stats)) {
+      out->fd = -1;
+      out->hardware = 0;
+      return 1;
+    }
+    if (out->stats >= 0)
+      call4(N_close, out->stats, 0, 0, 0);
+    out->stats = -1;
     frequency_path(path, cpu, "cpuinfo_cur_freq");
     out->fd = openat(AT_CWD, path, RDONLY, 0);
     if (out->fd < 0) {
@@ -122,6 +145,130 @@ static u64 network_rate(u64 current, u64 old, u64 elapsed_ms) {
   return whole * 1000000ULL +
          delta % elapsed_ms * 1000000ULL / elapsed_ms;
 }
+/* Default: non-removable, writable whole disks with a backing device, which
+ * skips partitions, loop, ram, zram, device-mapper, optical and eMMC boot
+ * areas. Drives attached later are ignored until a new layout. */
+static int sysfs_block_flag(const char *name, const char *leaf, u64 *value) {
+  char path[64];
+  const char base[] = "/sys/block/";
+  unsigned long n = length(name), m = length(leaf);
+  memcpy(path, base, sizeof(base) - 1);
+  memcpy(path + sizeof(base) - 1, name, n);
+  memcpy(path + sizeof(base) - 1 + n, leaf, m + 1);
+  if (!value) {
+    long fd = openat(AT_CWD, path, RDONLY | DIRECTORY, 0);
+    if (fd < 0)
+      return 0;
+    call4(N_close, fd, 0, 0, 0);
+    return 1;
+  }
+  return scalar_path(path, value);
+}
+static int tracked_drive(const char *name) {
+  if (drive_option)
+    return equal(drive_option, name);
+  u64 removable, read_only;
+  return sysfs_block_flag(name, "/device", 0) &&
+         sysfs_block_flag(name, "/removable", &removable) && !removable &&
+         sysfs_block_flag(name, "/ro", &read_only) && !read_only;
+}
+/* "MAJOR MINOR NAME" then counters; 0 for malformed or oversized names. */
+static int drive_name(const char **line, char name[DRIVE_NAME_MAX + 1]) {
+  u64 ignored;
+  const char *p = *line;
+  if (!number(&p, &ignored) || !number(&p, &ignored))
+    return 0;
+  while (*p == ' ' || *p == '\t')
+    ++p;
+  u32 n = 0;
+  while (*p && *p != ' ' && *p != '\t') {
+    if (n == DRIVE_NAME_MAX || *p == '/')
+      return 0;
+    name[n++] = *p++;
+  }
+  name[n] = 0;
+  *line = p;
+  return n != 0;
+}
+static u32 discover_drives(int populate) {
+  if (diskstats_fd < 0)
+    return 0;
+  stream_rewind(diskstats_fd);
+  const char *p;
+  u32 n = 0, bytes = 0;
+  while ((p = stream_line())) {
+    char name[DRIVE_NAME_MAX + 1];
+    if (!drive_name(&p, name) || !tracked_drive(name))
+      continue;
+    if (populate) {
+      if (n == drive_count)
+        fail("drive topology changed during startup");
+      memcpy(drives[n].name, name, length(name) + 1);
+    }
+    bytes += 1 + (u32)length(name);
+    if (++n > 65535)
+      fail("too many drives");
+  }
+  if (populate && n != drive_count)
+    fail("drive topology changed during startup");
+  if (!populate)
+    drive_count = n;
+  return bytes;
+}
+static void collect_drives(u64 elapsed) {
+  if (!drive_count)
+    return;
+  for (u32 i = 0; i < drive_count; ++i)
+    drives[i].state &= COUNTER_BASELINE;
+  stream_rewind(diskstats_fd);
+  const char *p;
+  while ((p = stream_line())) {
+    char name[DRIVE_NAME_MAX + 1];
+    if (!drive_name(&p, name))
+      continue;
+    u32 i = 0;
+    while (i < drive_count && !equal(drives[i].name, name))
+      ++i;
+    if (i == drive_count)
+      continue;
+    u64 values[10];
+    u32 k = 0;
+    while (k < 10 && number(&p, &values[k]))
+      ++k;
+    if (k < 10)
+      continue;
+    /* Fields 3 and 7: sectors read and written, always 512 bytes. Fields 1
+     * and 5 count completed reads and writes, 4 and 8 their milliseconds,
+     * and 10 busy milliseconds. Millisecond fields are 32-bit and wrap. */
+    u64 current[5] = {values[2] * 512, values[6] * 512, (u32)values[9],
+                      values[0] + values[4], (u32)(values[3] + values[7])};
+    struct drive_state *d = &drives[i];
+    if ((d->state & COUNTER_BASELINE) && current[3] > d->previous[3]) {
+      u64 ms = (u32)(current[4] - d->previous[4]);
+      latest.value.net[latency_index - small_count + i] =
+          ms * 1000000 / (current[3] - d->previous[3]);
+      set_valid(latency_index + i);
+    }
+    if ((d->state & COUNTER_BASELINE) && elapsed &&
+        current[0] >= d->previous[0] && current[1] >= d->previous[1]) {
+      u64 busy = (u32)(current[2] - d->previous[2]);
+      latest.value.small[drive_index + i] =
+          percentage(busy < elapsed ? busy : elapsed, elapsed);
+      latest.value.net[2 * interface_count + 2 * i] =
+          network_rate(current[0], d->previous[0], elapsed);
+      latest.value.net[2 * interface_count + 2 * i + 1] =
+          network_rate(current[1], d->previous[1], elapsed);
+      set_valid(drive_index + i);
+      set_valid(small_count + 2 * interface_count + 2 * i);
+      set_valid(small_count + 2 * interface_count + 2 * i + 1);
+    }
+    memcpy(d->previous, current, sizeof(current));
+    d->state |= COUNTER_SEEN;
+  }
+  for (u32 i = 0; i < drive_count; ++i)
+    drives[i].state =
+        (drives[i].state & COUNTER_SEEN) ? COUNTER_BASELINE : 0;
+}
 static void collect_cpu(void) {
   stream_rewind(cpu_fd);
   const char *p;
@@ -141,8 +288,10 @@ static void collect_cpu(void) {
         fail("invalid CPU ID");
       while (slot < core_count && cpu_ids[slot] < id)
         ++slot;
-      if (slot == core_count || cpu_ids[slot] != id)
-        fail("CPU added; restart with a new output directory");
+      if (slot == core_count || cpu_ids[slot] != id) {
+        cpu_added = 1; /* The monitor restarts to convert history. */
+        continue;
+      }
     }
     u64 current[8], total = 0;
     for (u32 k = 0; k < 8; ++k) {
@@ -162,16 +311,18 @@ static void collect_cpu(void) {
       }
       if (valid && elapsed) {
         latest.value.small[overall_index] =
-            percentage(elapsed - delta[3] - delta[4], elapsed);
+            percentage(elapsed - delta[3] - delta[4] - delta[7], elapsed);
         latest.value.small[user_index] =
             percentage(delta[0] + delta[1], elapsed);
         latest.value.small[system_index] =
             percentage(delta[2] + delta[5] + delta[6], elapsed);
         latest.value.small[iowait_index] = percentage(delta[4], elapsed);
+        latest.value.small[steal_index] = percentage(delta[7], elapsed);
         set_valid(overall_index);
         set_valid(user_index);
         set_valid(system_index);
         set_valid(iowait_index);
+        set_valid(steal_index);
       }
       memcpy(previous_cpu, current, sizeof(current));
       aggregate_valid = 1;
@@ -183,14 +334,17 @@ static void collect_cpu(void) {
                       (old->iowait > current[4] ? old->iowait - current[4] : 0);
         u64 idle = current[3] - old->idle +
                    (current[4] >= old->iowait ? current[4] - old->iowait : 0);
-        if (elapsed && idle <= elapsed) {
-          latest.value.small[slot] = percentage(elapsed - idle, elapsed);
+        u64 stolen = current[7] >= old->steal ? current[7] - old->steal : 0;
+        if (elapsed && idle + stolen <= elapsed) {
+          latest.value.small[slot] =
+              percentage(elapsed - idle - stolen, elapsed);
           set_valid(slot);
         }
       }
       old->total = total;
       old->idle = current[3];
       old->iowait = current[4];
+      old->steal = current[7];
       cpu_state[slot] |= COUNTER_SEEN;
       ++slot;
     }
@@ -287,11 +441,30 @@ static void collect_temperature(void) {
   }
 }
 
+/* Average kHz since the previous reading, from "kHz time" rows; 0 when the
+ * policy did not run or its statistics were reset. */
+static u64 average_frequency(struct frequency *f) {
+  const char *p = read_proc(f->stats);
+  u64 time = 0, weighted = 0, khz, ticks, average = 0;
+  while (p && number(&p, &khz) && number(&p, &ticks) && *p == '\n') {
+    ++p;
+    time += ticks;
+    weighted += khz * ticks;
+  }
+  if (!p || *p)
+    return 0;
+  if (f->time && time > f->time && weighted >= f->weighted)
+    average = (weighted - f->weighted) / (time - f->time);
+  f->time = time;
+  f->weighted = weighted;
+  return average;
+}
 static void collect_frequencies(void) {
   for (u32 i = 0; i < frequency_count; ++i) {
-    const char *p = read_proc(frequencies[i].fd);
-    u64 khz;
-    if (p && number(&p, &khz) && khz <= 65535000ULL) {
+    struct frequency *f = &frequencies[i];
+    const char *p = f->stats >= 0 ? "" : read_proc(f->fd);
+    u64 khz = f->stats >= 0 ? average_frequency(f) : 0;
+    if (p && (khz || number(&p, &khz)) && khz && khz <= 65535000ULL) {
       u32 mhz = (u32)((khz + 500) / 1000);
       if (mhz >= (1U << frequency_bits))
         fail("CPU frequency exceeds packed width; use a new data directory");
@@ -299,6 +472,47 @@ static void collect_frequencies(void) {
       set_valid(frequency_index + i);
     }
   }
+}
+
+/* OOM kills and pages swapped in or out since the previous sample. */
+static void collect_vmstat(u64 elapsed) {
+  if (vmstat_fd < 0)
+    return;
+  stream_rewind(vmstat_fd);
+  u64 oom = 0, swapped = 0, n;
+  u8 found = 0;
+  const char *p;
+  while (found != 7 && (p = stream_line())) {
+    u8 bit = prefix(p, "pswpin ")     ? 1
+             : prefix(p, "pswpout ")  ? 2
+             : prefix(p, "oom_kill ") ? 4
+                                      : 0;
+    if (!bit)
+      continue;
+    while (*p != ' ')
+      ++p;
+    if (!number(&p, &n))
+      continue;
+    if (bit == 4)
+      oom = n;
+    else
+      swapped += n;
+    found |= bit;
+  }
+  if ((found & 4) && (vmstat_seen & 4) && oom >= previous_oom) {
+    latest.value.small[oom_index] =
+        (u16)(oom - previous_oom > 15 ? 15 : oom - previous_oom);
+    set_valid(oom_index);
+  }
+  if ((found & 3) == 3 && (vmstat_seen & 3) == 3 && elapsed &&
+      swapped >= previous_swapped) {
+    latest.value.net[swap_activity_index - small_count] = network_rate(
+        swapped * page_bytes, previous_swapped * page_bytes, elapsed);
+    set_valid(swap_activity_index);
+  }
+  previous_oom = oom;
+  previous_swapped = swapped;
+  vmstat_seen = found;
 }
 
 static void collect_networks(u64 elapsed) {
@@ -346,7 +560,7 @@ static void collect_networks(u64 elapsed) {
 static void collect(void) {
   memset(latest.valid, 0, (metrics + 7) / 8);
   memset(latest.value.small, 0, small_count * sizeof(u16));
-  memset(latest.value.net, 0, (unsigned long)interface_count * 2 * sizeof(u64));
+  memset(latest.value.net, 0, (unsigned long)rate_count * sizeof(u64));
   u64 now = clock_ns(0) / 1000000000ULL;
   if (now > 0xffffffffULL)
     fail("timestamp exceeds schema timestamp range");
@@ -360,5 +574,7 @@ static void collect(void) {
   collect_temperature();
   collect_frequencies();
   collect_networks(elapsed);
+  collect_drives(elapsed);
+  collect_vmstat(elapsed);
   last_mono = mono;
 }
