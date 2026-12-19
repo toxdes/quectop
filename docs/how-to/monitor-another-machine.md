@@ -1,6 +1,6 @@
 # Monitor another machine
 
-Install the [service packages](run-at-boot.md). Run the following commands with administrative privileges on the indicated machines.
+Install the [service packages](install.md). Run the following commands with administrative privileges on the indicated machines.
 
 ## On the hub
 

@@ -24,45 +24,55 @@ quectop on machine B ─┼──▶ quectop-hub ──▶ dashboard in a web br
 quectop on machine C ─┘
 ```
 
+## Installation
+
+If you use quectop 0.1.0, follow the [upgrade guide](docs/how-to/upgrade.md) first.
+
+Install the probe on each machine you want to monitor. The hub package also installs the probe on the dashboard host.
+
+On a new machine, follow the link for your distribution before you run the install command.
+
+| Distribution | Probe | Hub |
+| --- | --- | --- |
+| [Debian and Ubuntu (APT)](docs/how-to/install.md#debian-and-ubuntu) | `sudo apt install quectop` | `sudo apt install quectop-hub` |
+| [Fedora and RHEL (RPM)](docs/how-to/install.md#fedora-and-rhel) | `sudo dnf install quectop` | `sudo dnf install quectop-hub` |
+| [Arch Linux (AUR)](docs/how-to/install.md#arch-linux) | `yay -S quectop-bin` | `yay -S quectop-bin quectop-hub-bin` |
+| [Alpine Linux (APK)](docs/how-to/install.md#alpine-linux) | `apk add quectop` | `apk add quectop-hub` |
+
+For standalone binaries, [download and verify the archives](docs/how-to/install.md#direct-download). On 32-bit ARM, [build from source](docs/how-to/build-from-source.md#cross-compile-for-arm).
+
 ## Quick start
 
-For an existing 0.1.0 installation, follow the [upgrade guide](docs/how-to/upgrade.md) first.
+These steps use the packaged services. If you run them as root, omit `sudo`.
 
-On Alpine, follow [Install quectop on Alpine](docs/how-to/run-at-boot.md#install-quectop-on-alpine).
-
-These examples assume your APT repository provides quectop 0.2.0. If your system lacks `sudo`, run the commands as root.
-
-Install and start the hub.
+On the dashboard host, start the hub and enable sign-in.
 
 ```sh
-sudo apt install quectop-hub
 sudo quectop-hub up
 sudo quectop-hub admin enable
 ```
 
-Save the admin key in a password manager. [Sign in and register devices](docs/how-to/monitor-another-machine.md#register-a-device-in-the-dashboard) from the dashboard, or use the CLI below.
-
-The hub accepts authenticated probes on TCP port 7070 on all IPv4 and IPv6 interfaces. The dashboard is local to the hub at <http://127.0.0.1:7080/>. To register a machine, run this on the hub and supply its reachable address when prompted.
+Save the admin key in a password manager. Open <http://127.0.0.1:7080/> on the hub. [Register a device in the dashboard](docs/how-to/monitor-another-machine.md#register-a-device-in-the-dashboard) or use the CLI.
 
 ```sh
 sudo quectop-hub add web1
 ```
 
-On the machine you want to monitor, install the probe and run the command printed by the hub within 10 minutes.
+When prompted, enter the address the probe can reach. The hub listens for authenticated probes on TCP port 7070.
+
+Run the printed command on `web1`. The token expires after 10 minutes.
 
 ```sh
-sudo apt install quectop
 sudo quectop up --token qt2_…
 ```
 
-Both services start at boot. Use `quectop status` or `quectop-hub status` to check them. See [service management](docs/how-to/run-at-boot.md) for OpenRC, user services and foreground use.
-
-To try both from source, run `make`, then `./quectop-hub run --http 127.0.0.1:7080` and `./quectop run --hub 127.0.0.1:7070` in separate terminals. This local demo assumes no existing foreground keys file. Stop each with Ctrl+C.
+Run `sudo quectop status` on the probe and check for `connected`. Both services now [start at boot](docs/how-to/run-at-boot.md).
 
 ## Guides
 
 | Task | Guide |
 | --- | --- |
+| Install the probe or hub | [Install quectop](docs/how-to/install.md) |
 | Monitor a machine from another machine | [Monitor another machine](docs/how-to/monitor-another-machine.md) |
 | Serve the dashboard over HTTPS with a password | [Serve the dashboard with nginx](docs/how-to/serve-dashboard-with-nginx.md) |
 | Start quectop at boot | [Run quectop at boot](docs/how-to/run-at-boot.md) |
