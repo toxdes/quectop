@@ -8,7 +8,7 @@ Keep the existing `NAME HEX` keys. Allow space for both versions of the history 
 
 1. Record the current executable, options, data paths, ownership and service definitions. Stop and disable the old service. Back up its keys, data and unit files privately.
 2. Move custom units with the same name out of `/etc/systemd/system`, including overrides you no longer need. Run `sudo systemctl daemon-reload`. Retire any old binary shadowing `/usr/bin` in your PATH. Keep the originals for rollback.
-3. Install the [0.2.0 package](run-at-boot.md). Use dedicated copies of the old data owned by the new service account, or grant that account access to the original data. Check parent directory access and writable files. Keep key files outside the data directory.
+3. Install the [0.2.0 package](install.md). Use dedicated copies of the old data owned by the new service account, or grant that account access to the original data. Check parent directory access and writable files. Keep key files outside the data directory.
 4. Import the existing private keys on the first `up`. Use absolute paths without symlinks. Each source must be a regular file with one link and mode 0600. The hub accepts up to 64 unique devices and the probe accepts one. Remove malformed entries and zero keys before importing.
 
 ### On the hub

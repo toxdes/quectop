@@ -1,52 +1,8 @@
 # Run quectop at boot
 
-Use the packages for your distribution. The package supplies the service definition. Installing it alone leaves a new service stopped. Run `up` as root, with `sudo`, `doas` or a root shell. See [Monitor another machine](monitor-another-machine.md) for enrollment.
+[Install the packages](install.md) for your distribution. They supply systemd units on Debian, Ubuntu, Fedora, RHEL and Arch Linux, and OpenRC scripts on Alpine.
 
-| System | Installation | Service manager |
-| --- | --- | --- |
-| Debian, Ubuntu | `apt install quectop` | systemd |
-| Fedora | `dnf install quectop` | systemd |
-| Arch | Install `quectop`, `quectop-bin` or `quectop-git` from the AUR | systemd |
-| Alpine | [Install from the Alpine repository](#install-quectop-on-alpine) | OpenRC |
-
-Install `quectop` on each machine you monitor. Install `quectop-hub` on the dashboard host. The hub depends on the probe package. The probe stays stopped until you run `quectop up`.
-
-## Install quectop on Alpine
-
-Use Alpine with OpenRC on `x86_64` or `aarch64`. These commands require the first signed 0.2.0 release. Until then, [build and test the packages locally](publish-a-release.md#local-checks).
-
-Run the following commands once as root on each machine. If you already trust the Toxdes Alpine repository, skip this step.
-
-```sh
-repo=https://packages.toxdes.com/alpine
-key=/etc/apk/keys/toxdes.rsa.pub
-tmp=$(mktemp) &&
-	wget -O "$tmp" "$repo/toxdes.rsa.pub" &&
-	chmod 644 "$tmp" &&
-	mv "$tmp" "$key" &&
-	{ grep -Fxq "$repo" /etc/apk/repositories || echo "$repo" >> /etc/apk/repositories; } &&
-	apk update
-```
-
-### On the hub
-
-```sh
-apk add quectop-hub
-quectop-hub up
-quectop-hub admin enable
-quectop-hub add web1
-```
-
-Enter the address the probe can reach. Keep the printed command private.
-
-### On the probe
-
-```sh
-apk add quectop
-quectop up
-```
-
-At the hidden prompt, paste only the `qt2_` token from the printed command. It expires after 10 minutes. Run `quectop status` and check for `connected`. See [Monitor another machine](monitor-another-machine.md) for network settings.
+[Connect a probe to the hub](monitor-another-machine.md) to start both services and enable them at boot. Run the commands as root or use `sudo` or `doas`.
 
 ## Lifecycle
 
