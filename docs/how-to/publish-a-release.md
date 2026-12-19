@@ -15,17 +15,17 @@ versions in the bucket until the GitHub backfill is verified.
 ## Local checks
 
 ```sh
-uvx yesb@0.3.2 check
+uvx yesb@0.3.3 check
 make release-packages
-uvx yesb@0.3.2 lint
+uvx yesb@0.3.3 lint
 (cd dist && sha256sum --check SHA256SUMS)
 ```
 
 `make release-binaries` builds the probe and hub together for each architecture.
 `make release-packages` also packages those binaries using `Dockerfile.package`.
-To test signed APKs, set `APK_PRIVATE_KEY_FILE` to the path of a temporary RSA private key before building. Keep the key outside the checkout. Run `uvx yesb@0.3.2 serve apk` and follow the printed instructions. Install `quectop-hub` alone to verify that Alpine also installs `quectop`.
+To test signed APKs, set `APK_PRIVATE_KEY_FILE` to the path of a temporary RSA private key before building. Keep the key outside the checkout. Run `uvx yesb@0.3.3 serve apk` and follow the printed instructions. Install `quectop-hub` alone to verify that Alpine also installs `quectop`.
 
-For local install tests run `uvx yesb@0.3.2 serve apt` or `uvx yesb@0.3.2 serve rpm`.
+For local install tests run `uvx yesb@0.3.3 serve apt` or `uvx yesb@0.3.3 serve rpm`.
 
 ## Sign Alpine releases
 

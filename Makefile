@@ -52,4 +52,4 @@ release-binaries:
 		--build-arg VERSION="$(VERSION)" --output type=local,dest=artifacts,platform-split=true .
 
 release-packages: release-binaries
-	uvx yesb@0.3.2 build
+	uvx yesb@0.3.3 build
