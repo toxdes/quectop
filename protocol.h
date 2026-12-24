@@ -22,7 +22,6 @@
 #define FRAME_HEADER 4
 #define FRAME_MAX (65535 - 16 - FRAME_HEADER) /* a sealed frame fills a message */
 #define HOST_ID_MAX 64
-#define OPEN_MAX (6 + HOST_ID_MAX) /* "QTOP", u8 version, u8 id length, id */
 #define RESUME_BYTES (FRAME_HEADER + 4 * TIERS)
 #define RESUME_TIMEOUT_MS 60000u
 #define OPTION_MAX_MS 3600000u

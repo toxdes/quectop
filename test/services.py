@@ -159,6 +159,13 @@ def main() -> None:
         subprocess.run(["bun", str(ROOT / "test/services.js"), str(fixture)], cwd=ROOT, check=True)
         subprocess.run(["bun", str(ROOT / "test/frontend.js"), str(fixture)], cwd=ROOT,
                        env=dict(os.environ, QUECTOP_TEST_SERVICES="1"), check=True)
+        # launchd reports only main-process age and RSS, in the same v1 entry.
+        name = b"user/homebrew.mxcl.example.service"
+        entry = bytes([len(name), 2 | 16 | 32 | 128]) + name + bytes([64, 1, 64])
+        live = live[:-len(result.stdout)] + entry
+        snapshot.write_bytes(live + struct.pack("<I", fnv(live)))
+        subprocess.run(["bun", str(ROOT / "test/frontend.js"), str(fixture)], cwd=ROOT,
+                       env=dict(os.environ, QUECTOP_TEST_SERVICES="launchd"), check=True)
     print(f"{args.target}: systemd framing, OpenRC states, descendant totals, duplicate PIDs, missing/partial data and RSS fallback passed")
 
 

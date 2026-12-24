@@ -10,6 +10,48 @@ static int clock_synchronized(void) { return test_synchronized; }
 #include "../main.c"
 #ifdef QUECTOP_TEST_FREESTANDING
 #undef entry
+#else
+#include <stddef.h>
+#include "../darwin/sensor_values.h"
+
+static void check_darwin_sensors(void) {
+  struct temperatures t = {0};
+  add_temperature(&t, smc_celsius((u8[]){40, 128}, 2));
+  add_temperature(&t, smc_celsius((u8[]){0, 0, 0x48, 0x42}, 4));
+  add_temperature(&t, smc_celsius((u8[]){255, 0}, 2));
+  add_temperature(&t, __builtin_nan(""));
+  add_temperature(&t, 151);
+  add_temperature(&t, 0);
+  add_temperature(&t, 8);
+  add_temperature(&t, 10);
+  if (t.count != 2 || t.sum != 90.5)
+    fail("Darwin temperature decoding and invalid sensors");
+  struct frequency_table table = {0};
+  u8 pairs[16] = {0};
+  for (u32 unit = 1000; unit <= 1000000; unit *= 1000) {
+    store_le32(pairs, 600 * unit);
+    store_le32(pairs + 8, 3200 * unit);
+    if (!decode_frequencies(&table, pairs, sizeof(pairs)) ||
+        table.count != 2 || table.mhz[0] != 600 || table.mhz[1] != 3200)
+      fail("Darwin frequency units");
+  }
+  i64 prev[] = {0, 0}, sample[] = {15, 10};
+  if (active_mhz(&table, prev, sample, 0) || active_mhz(&table, prev, sample, 1))
+    fail("Darwin initial or idle interval");
+  sample[0] += 1;
+  sample[1] += 3;
+  if (active_mhz(&table, prev, sample, 1) != 2550)
+    fail("Darwin residency-weighted mean");
+  sample[1] = 0;
+  if (active_mhz(&table, prev, sample, 1))
+    fail("Darwin clock counter reset");
+  sample[0]++;
+  if (active_mhz(&table, prev, sample, 1) != 600)
+    fail("Darwin clock recovery");
+  store_le32(pairs + 8, 0);
+  if (decode_frequencies(&table, pairs, 15) || decode_frequencies(&table, pairs, 16))
+    fail("Darwin malformed frequency table");
+}
 #endif
 
 static long fixture_input(const char *name, const char *contents) {
@@ -123,6 +165,9 @@ static void check_clock_guard(void) {
 
 /* Real CPU discovery/parsing and packed ring I/O, with deterministic inputs. */
 int main(int argc, char **argv) {
+#ifndef QUECTOP_TEST_FREESTANDING
+  check_darwin_sensors();
+#endif
   if (argc != 6)
     return 2;
   directory_fd = openat(AT_CWD, argv[1], RDONLY | DIRECTORY, 0);

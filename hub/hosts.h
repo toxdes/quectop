@@ -1,9 +1,9 @@
 /* Host table. DATA/hosts.txt is its persistent form and the dashboard's host
- * index: one line per host, "id TAB connected(0/1) TAB hostname". Each host's
+ * index: id, connected, hostname and optional metric mask. Each host's
  * files live in DATA/h/<id>/. */
 #define MAX_HOSTS 64
-#define HOST_NAME_MAX 64
-#define HOSTS_TEXT_MAX (MAX_HOSTS * (HOST_ID_MAX + 3 + HOST_NAME_MAX + 1))
+#define PROBE_NAME_MAX 64
+#define HOSTS_TEXT_MAX (MAX_HOSTS * (HOST_ID_MAX + 3 + PROBE_NAME_MAX + 6))
 #define STORAGE_RETRY_NS 5000000000ULL
 
 struct probe;
@@ -12,8 +12,9 @@ struct host {
   struct probe *probe; /* connected stream, if any */
   u64 retry_at;
   char id[HOST_ID_MAX + 1];
-  char name[HOST_NAME_MAX];
+  char name[PROBE_NAME_MAX];
   u8 id_bytes, name_bytes;
+  u16 capabilities;
 };
 static struct host hosts[MAX_HOSTS];
 static u32 host_count;
@@ -22,7 +23,7 @@ static u64 hosts_retry_at;
 static char hosts_text[HOSTS_TEXT_MAX];
 
 static int valid_name(const char *name, u32 bytes) {
-  if (bytes > HOST_NAME_MAX)
+  if (bytes > PROBE_NAME_MAX)
     return 0;
   for (u32 i = 0; i < bytes; ++i)
     if ((u8)name[i] < 0x20 || name[i] == 0x7f)
@@ -49,21 +50,27 @@ static struct host *add_host(const char *id, u32 bytes) {
   h->id[bytes] = 0;
   h->id_bytes = (u8)bytes;
   h->name_bytes = 0;
-  long result = call4(N_mkdir, hosts_fd, (long)h->id, 0755, 0);
+  long result = make_directory(hosts_fd, h->id);
   if (result < 0 && result != -17) /* EEXIST */
     return 0;
-  h->dir = openat(hosts_fd, h->id, RDONLY | DIRECTORY | NOFOLLOW, 0);
+  h->dir = open_file(hosts_fd, h->id, RDONLY | DIRECTORY | NOFOLLOW, 0);
   if (h->dir < 0)
     return 0;
+#ifdef __APPLE__
+  if (!exact_directory_name(h->dir, h->id)) {
+    close_file(h->dir);
+    return 0;
+  }
+#endif
   ++host_count;
   return h;
 }
 static int publish_output(long dir, const char *temporary, const char *name,
                           long fd, int complete) {
-  if (call4(N_close, fd, 0, 0, 0) == 0 && complete &&
-      call4(N_rename, dir, (long)temporary, dir, (long)name) == 0)
+  if (close_file(fd) == 0 && complete &&
+      rename_file(dir, temporary, name) == 0)
     return 1;
-  call4(N_unlink, dir, (long)temporary, 0, 0);
+  remove_file(dir, temporary);
   return 0;
 }
 
@@ -88,6 +95,10 @@ static void publish_hosts(void) {
     *p++ = '\t';
     memcpy(p, h->name, h->name_bytes);
     p += h->name_bytes;
+    if (h->capabilities) {
+      *p++ = '\t';
+      p = decimal(p, h->capabilities);
+    }
     *p++ = '\n';
   }
   if (replace_file(data_fd, ".hosts.txt.tmp", "hosts.txt", hosts_text,
@@ -96,7 +107,7 @@ static void publish_hosts(void) {
   } else {
     if (!hosts_retry_at) {
       static const char message[] = PROGRAM_NAME ": cannot publish hosts.txt. Will retry.\n";
-      call4(N_write, 2, (long)message, sizeof(message) - 1, 0);
+      os_write(2, message, sizeof(message) - 1);
     }
     hosts_retry_at = clock_ns(1) + STORAGE_RETRY_NS;
   }
@@ -109,33 +120,46 @@ static void write_hosts(void) {
 }
 /* Restores hosts from an earlier run, all offline; skips damaged lines. */
 static void load_hosts(void) {
-  long result = call4(N_mkdir, data_fd, (long)"h", 0755, 0);
+  long result = make_directory(data_fd, "h");
   if (result < 0 && result != -17)
     fail("cannot create host directory");
-  hosts_fd = openat(data_fd, "h", RDONLY | DIRECTORY | NOFOLLOW, 0);
+  hosts_fd = open_file(data_fd, "h", RDONLY | DIRECTORY | NOFOLLOW, 0);
   check(hosts_fd, "cannot open host directory");
-  long fd = openat(data_fd, "hosts.txt", RDONLY | NOFOLLOW, 0);
-  long n = fd < 0 ? 0 : call4(N_read, fd, (long)hosts_text, HOSTS_TEXT_MAX, 0);
+  long fd = open_file(data_fd, "hosts.txt", RDONLY | NOFOLLOW, 0);
+  long n = fd < 0 ? 0 : os_read(fd, hosts_text, HOSTS_TEXT_MAX);
   if (fd >= 0)
-    call4(N_close, fd, 0, 0, 0);
+    close_file(fd);
   for (long at = 0; n > 0 && at < n;) {
     long end = at;
     while (end < n && hosts_text[end] != '\n')
       ++end;
     const char *line = hosts_text + at;
     u32 id_bytes = 0, line_bytes = (u32)(end - at);
+    at = end + 1;
     while (id_bytes < line_bytes && line[id_bytes] != '\t')
       ++id_bytes;
+    if (line_bytes < id_bytes + 3 || end == n)
+      continue;
     const char *name = line + id_bytes + 3;
-    u32 name_bytes = line_bytes >= id_bytes + 3 ? line_bytes - id_bytes - 3 : 0;
+    u32 name_bytes = 0;
+    while (name + name_bytes < line + line_bytes && name[name_bytes] != '\t')
+      ++name_bytes;
+    u64 capabilities = 0;
+    const char *mask = name + name_bytes;
+    if (mask < line + line_bytes) {
+      ++mask;
+      if (line + line_bytes - mask > 4 || !number(&mask, &capabilities) ||
+          mask != line + line_bytes)
+        continue;
+    }
     struct host *h;
-    if (end < n && line_bytes >= id_bytes + 3 && line[id_bytes + 2] == '\t' &&
+    if (line[id_bytes + 2] == '\t' &&
         valid_id(line, id_bytes) && valid_name(name, name_bytes) &&
         !find_host(line, id_bytes) && (h = add_host(line, id_bytes))) {
       memcpy(h->name, name, name_bytes);
       h->name_bytes = (u8)name_bytes;
+      h->capabilities = (u16)capabilities;
     }
-    at = end + 1;
   }
   write_hosts();
 }

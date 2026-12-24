@@ -1,4 +1,4 @@
-#include "linux.h"
+#include "platform.h"
 #define PROGRAM_NAME "quectop"
 #define TEMP_BIAS 2048
 #include "protocol.h"
@@ -13,7 +13,11 @@ static void uplink_disks(void);
 #include "runtime.h"
 #include "layout.h"
 #include "net.h"
+#ifdef __APPLE__
+static char input[4096];
+#else
 #include "proc.h"
+#endif
 #include "metrics.h"
 #include "disks.h"
 #include "services.h"
@@ -28,12 +32,18 @@ static void uplink_disks(void);
 #include "datadir.h"
 #include "startup.h"
 
+#ifdef __APPLE__
+int main(int argc, char **argv, char **env) {
+#else
 void entry(long *stack) __attribute__((noreturn));
 void entry(long *stack) {
   int argc = (int)stack[0];
   char **argv = (char **)(stack + 1);
-  const char *directory = 0, *live_directory = 0,
-             *thermal = "/sys/class/thermal/thermal_zone0/temp";
+#endif
+  const char *directory = 0, *live_directory = 0;
+#ifndef __APPLE__
+  const char *thermal = "/sys/class/thermal/thermal_zone0/temp";
+#endif
   for (int i = 1; i < argc; ++i) {
     const char *arg = argv[i];
     if (equal(arg, "--help")) {
@@ -63,8 +73,10 @@ void entry(long *stack) {
       live_directory = v;
     else if (equal(arg, "--disk"))
       disk_path = v;
+#ifndef __APPLE__
     else if (equal(arg, "--thermal"))
       thermal = v;
+#endif
     else if (equal(arg, "--hub")) {
       for (const char *c = v; *c; ++c)
         if (prefix(c, "://"))
@@ -86,27 +98,29 @@ void entry(long *stack) {
   }
   if (hub_state && !key_file && !hub_name_bytes && hub_endpoint.address[0] != 127)
     fail("--hub outside loopback needs --key-file");
-  measure_services(argv + argc + 1);
+  measure_services(PROGRAM_ENV);
 #if defined(__arm__)
   if (!clock_ns(1))
     fail("ARM32 requires Linux 5.1+ with time64 syscalls enabled");
 #endif
-  directory_fd = prepare_data_directory(&directory, argv + argc + 1);
-  check(call4(N_flock, directory_fd, 6, 0, 0),
+  directory_fd = prepare_data_directory(&directory, PROGRAM_ENV);
+  check(lock_file(directory_fd, 1),
         "another quectop owns this data directory");
   live_directory_fd = directory_fd;
   if (live_directory && !equal(live_directory, directory)) {
-    live_directory_fd = openat(AT_CWD, live_directory, RDONLY | DIRECTORY, 0);
+    live_directory_fd = open_file(AT_CWD, live_directory, RDONLY | DIRECTORY, 0);
     check(live_directory_fd, "cannot open live directory");
-    check(call4(N_flock, live_directory_fd, 6, 0, 0),
+    check(lock_file(live_directory_fd, 1),
           "another quectop owns this live directory");
   }
-  cpu_fd = openat(AT_CWD, "/proc/stat", RDONLY, 0);
+#ifndef __APPLE__
+  cpu_fd = open_file(AT_CWD, "/proc/stat", RDONLY, 0);
   check(cpu_fd, "cannot open /proc/stat");
-  net_fd = openat(AT_CWD, "/proc/net/dev", RDONLY, 0);
+  net_fd = open_file(AT_CWD, "/proc/net/dev", RDONLY, 0);
   check(net_fd, "cannot open /proc/net/dev");
-  mounts_fd = openat(AT_CWD, "/proc/self/mounts", RDONLY, 0);
+  mounts_fd = open_file(AT_CWD, "/proc/self/mounts", RDONLY, 0);
   check(mounts_fd, "cannot open mount list");
+#endif
   if (key_file && !hub_state)
     fail("--key-file needs --hub");
   read_host_name();
@@ -115,14 +129,16 @@ void entry(long *stack) {
   if (hub_state)
     check_uplink_layout();
   open_history();
-  mem_fd = openat(AT_CWD, "/proc/meminfo", RDONLY, 0);
-  temp_fd = openat(AT_CWD, thermal, RDONLY, 0);
+#ifndef __APPLE__
+  mem_fd = open_file(AT_CWD, "/proc/meminfo", RDONLY, 0);
+  temp_fd = open_file(AT_CWD, thermal, RDONLY, 0);
   static const char *const pressure_paths[3] = {
       "/proc/pressure/cpu", "/proc/pressure/memory", "/proc/pressure/io"};
   for (u32 i = 0; i < 3; ++i)
-    pressure_fd[i] = openat(AT_CWD, pressure_paths[i], RDONLY, 0);
+    pressure_fd[i] = open_file(AT_CWD, pressure_paths[i], RDONLY, 0);
   check(cpu_fd, "cannot open /proc/stat");
   check(mem_fd, "cannot open /proc/meminfo");
+#endif
   u64 next = clock_ns(1), next_publish = next,
       next_flush = next + 60000000000ULL;
   for (;;) {

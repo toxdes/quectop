@@ -32,13 +32,13 @@ static int valid_origin(const char *s) {
 }
 
 static void close_client(struct client *c) {
-  call4(N_close, c->fd, 0, 0, 0);
+  close_file(c->fd);
   if (c->file >= 0)
-    call4(N_close, c->file, 0, 0, 0);
+    close_file(c->file);
   c->fd = c->file = -1;
 }
 static void accept_client(long listener) {
-  long fd = call4(N_accept, listener, 0, 0, 0x80800); /* NONBLOCK|CLOEXEC */
+  long fd = accept_socket(listener);
   if (fd < 0)
     return;
   for (u32 i = 0; i < MAX_CLIENTS; ++i)
@@ -50,7 +50,7 @@ static void accept_client(long listener) {
       c->deadline = clock_ns(1) + CLIENT_TIMEOUT_NS;
       return;
     }
-  call4(N_close, fd, 0, 0, 0);
+  close_file(fd);
 }
 
 static void respond(struct client *c, const char *status, const char *type,
@@ -131,22 +131,28 @@ static int map_path(const char *path, const char *end, char *out) {
 static long open_http_file(char *name) {
   long flags = RDONLY | NONBLOCK | NOFOLLOW;
   if (name[0] != 'h' || name[1] != '/')
-    return openat(data_fd, name, flags, 0);
+    return open_file(data_fd, name, flags, 0);
 
-  long root = openat(data_fd, "h", RDONLY | DIRECTORY | NOFOLLOW, 0);
+  long root = open_file(data_fd, "h", RDONLY | DIRECTORY | NOFOLLOW, 0);
   if (root < 0)
     return root;
   char *leaf = name + 2;
   while (*leaf != '/')
     ++leaf;
   *leaf = 0;
-  long dir = openat(root, name + 2, RDONLY | DIRECTORY | NOFOLLOW, 0);
+  long dir = open_file(root, name + 2, RDONLY | DIRECTORY | NOFOLLOW, 0);
+#ifdef __APPLE__
+  if (dir >= 0 && !exact_directory_name(dir, name + 2)) {
+    close_file(dir);
+    dir = -1;
+  }
+#endif
   *leaf = '/';
-  call4(N_close, root, 0, 0, 0);
+  close_file(root);
   if (dir < 0)
     return dir;
-  long fd = openat(dir, leaf + 1, flags, 0);
-  call4(N_close, dir, 0, 0, 0);
+  long fd = open_file(dir, leaf + 1, flags, 0);
+  close_file(dir);
   return fd;
 }
 static void route(struct client *c, const char *end) {
@@ -169,7 +175,7 @@ static void route(struct client *c, const char *end) {
   }
   if (size < 0 || size > 0xffffffffLL) {
     if (fd >= 0)
-      call4(N_close, fd, 0, 0, 0);
+      close_file(fd);
     respond(c, "404 Not Found", 0, 0, 1);
     return;
   }
@@ -178,8 +184,7 @@ static void route(struct client *c, const char *end) {
 }
 
 static void read_client(struct client *c) {
-  long n = call4(N_read, c->fd, (long)(c->buffer + c->have),
-                 CLIENT_BUFFER - 1 - c->have, 0);
+  long n = os_read(c->fd, (c->buffer + c->have), CLIENT_BUFFER - 1 - c->have);
   if (n == -4 || n == -11)
     return;
   if (n <= 0) {
@@ -217,7 +222,7 @@ static void write_client(struct client *c) {
       close_client(c);
       return;
     }
-    long n = call6(N_send, c->fd, (long)data, (long)bytes, SEND_FLAGS, 0, 0);
+    long n = send_socket(c->fd, data, (long)bytes);
     if (n == -4)
       continue;
     if (n == -11)

@@ -1,9 +1,4 @@
-/* Opt-in system service snapshots. No helpers, libdbus or subscriptions.
- * D-Bus framing reuses input only after proc/mount parsing has finished.
- * Each publication has one 100 ms deadline, including connection setup.
- * Protocol: https://dbus.freedesktop.org/doc/dbus-specification.html
- * Properties: org.freedesktop.systemd1.Unit and .Service. */
-enum service_backend { SERVICE_NONE, SERVICE_SYSTEMD, SERVICE_OPENRC };
+/* Optional service snapshots share one cooperative 100 ms deadline. */
 enum service_status {
   SERVICE_UNAVAILABLE = 0,
   SERVICE_INACTIVE = 1,
@@ -33,12 +28,17 @@ enum service_metric {
 };
 #define SERVICE_MAPPED_ALL ((1U << SERVICE_MAPPED_COUNT) - 1)
 #define SERVICE_ENTRY_OVERHEAD (1 + 4 * 10 + 1 + (4 * 17 + 7) / 8)
+#ifndef __APPLE__
+enum service_backend { SERVICE_NONE, SERVICE_SYSTEMD, SERVICE_OPENRC };
 static enum service_backend service_backend;
+#endif
 static const char *services_option;
 static char **service_names, *service_strings;
 static u32 service_count, service_string_bytes;
+#ifndef __APPLE__
 static long service_openrc = -1, service_proc = -1, service_cgroups = -1;
 static unsigned long service_clock_ticks;
+#endif
 static u32 service_first;
 static u64 service_deadline;
 
@@ -49,6 +49,9 @@ struct service_observation {
   u8 flags;
 };
 
+#ifdef __APPLE__
+#include "darwin/services.h"
+#else
 static int service_exists(long directory, const char *name) {
   if (clock_ns(1) >= service_deadline)
     return 0;
@@ -108,6 +111,7 @@ static u32 service_name_size(const char *s, u32 n) {
     fail("service name exceeds 255 bytes including .service");
   return bytes;
 }
+#endif
 /* Length of one --services entry, up to the next comma. */
 static inline __attribute__((always_inline)) u32
 service_token(const char *s) {
@@ -141,8 +145,10 @@ static void initialize_services(void) {
     u32 n = service_token(s);
     u32 size = service_name_size(s, n);
     memcpy(out, s, n);
+#ifndef __APPLE__
     if (size > n)
       memcpy(out + n, ".service", 8);
+#endif
     out[size] = 0;
     u32 i = 0;
     while (i < service_count && !equal(service_names[i], out))
@@ -156,7 +162,10 @@ static void initialize_services(void) {
     s += n + 1;
   }
 }
+#ifndef __APPLE__
+/* D-Bus replies borrow input after proc and mount parsing finish. */
 #include "service_dbus.h"
+#endif
 
 static u32 service_varint(u8 *dest, u32 at, u64 value) {
   do {
@@ -166,6 +175,7 @@ static u32 service_varint(u8 *dest, u32 at, u64 value) {
   } while (value);
   return at;
 }
+#ifndef __APPLE__
 static char *service_read(long directory, const char *name) {
   if (directory < 0 || clock_ns(1) >= service_deadline)
     return 0;
@@ -369,24 +379,32 @@ static u32 service_pack(u64 kib) {
     ++unit;
   }
 }
+#endif
 static u32 encode_service(u8 *dest, const char *name,
                           struct service_observation *row) {
   u32 n = (u32)length(name), at = 0;
   u8 mask = row->mapped_valid;
+#ifndef __APPLE__
   for (u32 i = SERVICE_USS; i < SERVICE_MAPPED_COUNT; ++i)
     if (!(mask & (1U << SERVICE_PSS)) ||
         row->mapped[i] > row->mapped[SERVICE_PSS])
       mask &= (u8) ~(1 << i);
+#endif
   dest[at++] = (u8)n;
   dest[at++] = row->flags | (mask ? SERVICE_HAS_MAPPED : 0);
   memcpy(dest + at, name, n);
   at += n;
+#ifndef __APPLE__
   if (row->flags & SERVICE_HAS_MEMORY)
     at = service_varint(dest, at, row->memory);
+#endif
   if (row->flags & SERVICE_HAS_UPTIME)
     at = service_varint(dest, at, row->uptime);
   if (mask) {
     dest[at++] = mask;
+#ifdef __APPLE__
+    at = service_varint(dest, at, row->mapped[SERVICE_RSS]);
+#else
     for (u32 i = SERVICE_RSS; i <= SERVICE_PSS; ++i)
       if (mask & (1 << i))
         at = service_varint(dest, at, row->mapped[i]);
@@ -397,6 +415,7 @@ static u32 encode_service(u8 *dest, const char *name,
       if (mask & (1 << i))
         put(dest + at, &bit, service_pack(row->mapped[i]), 17);
     at += (bit + 7) / 8;
+#endif
   }
   return at;
 }
@@ -405,12 +424,18 @@ static u32 encode_services(u8 *dest) {
   if (!service_count)
     return 0;
   service_deadline = clock_ns(1) + 100000000ULL;
+#ifndef __APPLE__
   if (service_backend == SERVICE_SYSTEMD)
     service_connect();
+#endif
   u32 at = 0;
   for (u32 i = 0; i < service_count; ++i) {
     const char *name = service_names[(service_first + i) % service_count];
     struct service_observation row = {0};
+#ifdef __APPLE__
+    if (clock_ns(1) < service_deadline)
+      observe_launchd(name, &row);
+#else
     row.flags = service_backend == SERVICE_OPENRC ? SERVICE_IS_OPENRC : 0;
     if (clock_ns(1) < service_deadline) {
       if (service_backend == SERVICE_SYSTEMD)
@@ -418,6 +443,7 @@ static u32 encode_services(u8 *dest) {
       else if (service_backend == SERVICE_OPENRC)
         observe_openrc(name, &row);
     }
+#endif
     at += encode_service(dest + at, name, &row);
   }
   service_first = (service_first + 1) % service_count;

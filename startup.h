@@ -1,6 +1,9 @@
 /* Command-line help. */
 static void help(void) {
   const char s[] =
+#ifdef __APPLE__
+      "quectop " QUECTOP_VERSION ": resource monitor probe for macOS\n"
+#else
       "quectop " QUECTOP_VERSION ": resource monitor probe for Linux ("
 #if defined(__arm__)
       "ARMv6"
@@ -8,6 +11,7 @@ static void help(void) {
       "ARM64/x86-64"
 #endif
       ")\n"
+#endif
       "Usage: quectop [options]\n"
       "\n"
       "Options:\n"
@@ -23,11 +27,18 @@ static void help(void) {
       "  --disk-refresh-ms N  Filesystem capacity period, 1000-3600000\n"
       "                       (default: 600000)\n"
       "  --disk PATH          Report the capacity of this mount point only\n"
+#ifndef __APPLE__
       "  --thermal PATH       Temperature sensor in millidegrees Celsius\n"
       "                       (default: /sys/class/thermal/thermal_zone0/temp)\n"
+#endif
       "  --interface IF       Track only interface IF\n"
+#ifdef __APPLE__
+      "                       (default: Ethernet and Wi-Fi interfaces)\n"
+      "  --services LIST      Comma-separated user/LABEL or system/LABEL jobs\n"
+#else
       "                       (default: device-backed interfaces)\n"
       "  --services LIST      Comma-separated system services to report\n"
+#endif
       "  --hub HOST:PORT      Stream data to quectop-hub\n"
       "  --key-file FILE      Device key file from quectop-hub --add-device\n"
       "  -v, --version        Print the version and exit\n"

@@ -43,7 +43,7 @@ static u8 device_key[KEY_BYTES]; /* zero without --key-file */
 
 /* The key file's "ID HEX" line sets both the host id and the key. */
 static void read_key_file(void) {
-  struct lines r = {.fd = openat(AT_CWD, key_file, RDONLY | NONBLOCK, 0)};
+  struct lines r = {.fd = open_file(AT_CWD, key_file, RDONLY | NONBLOCK, 0)};
   check(r.fd, "cannot open --key-file");
   if (!private_file(r.fd))
     fail("--key-file must be a private regular file (mode 600)");
@@ -62,10 +62,16 @@ static void read_key_file(void) {
 }
 /* Host id: /etc/machine-id when present, otherwise the hostname. */
 static void read_host_id(void) {
-  long fd = openat(AT_CWD, "/etc/machine-id", RDONLY, 0);
-  long n = fd < 0 ? -1 : call4(N_read, fd, (long)input, 33, 0);
+#ifdef __APPLE__
+  if (!valid_id(host_name, host_name_bytes))
+    fail("--hub needs a valid hostname or --key-file");
+  host_id_bytes = host_name_bytes;
+  memcpy(host_id, host_name, host_id_bytes);
+#else
+  long fd = open_file(AT_CWD, "/etc/machine-id", RDONLY, 0);
+  long n = fd < 0 ? -1 : os_read(fd, input, 33);
   if (fd >= 0)
-    call4(N_close, fd, 0, 0, 0);
+    close_file(fd);
   int hex = n >= 32;
   for (u32 i = 0; hex && i < 32; ++i)
     hex = (input[i] >= '0' && input[i] <= '9') ||
@@ -74,6 +80,7 @@ static void read_host_id(void) {
   memcpy(host_id, hex ? input : host_name, host_id_bytes);
   if (!host_id_bytes)
     fail("--hub needs /etc/machine-id or a hostname");
+#endif
 }
 
 /* Returns room for a frame of bytes, sealed in place by outbox_seal, compacting
@@ -84,7 +91,7 @@ static u8 *outbox_reserve(u32 bytes) {
     u32 used = outbox_end - outbox_start;
     if (OUTBOX_BYTES - used < bytes)
       return 0;
-    memcpy(outbox, outbox + outbox_start, used); /* forward copy; dst < src */
+    move_bytes(outbox, outbox + outbox_start, used);
     outbox_start = 0;
     outbox_end = used;
   }
@@ -113,7 +120,7 @@ static int outbox_frame(u8 type, const void *head, u32 head_bytes,
 
 static void hub_disconnect(void) {
   if (hub_fd >= 0)
-    call4(N_close, hub_fd, 0, 0, 0);
+    close_file(hub_fd);
   hub_fd = -1;
   hub_state = HUB_IDLE;
   outbox_start = outbox_end = hub_received = 0;
@@ -147,19 +154,24 @@ static void hub_open(void) {
   if (!hub_has_secret && hub_endpoint.address[0] != 127) {
     if (!hub_key_warning) {
       static const char message[] = PROGRAM_NAME ": --hub outside loopback needs a nonzero device key (--key-file)\n";
-      call4(N_write, 2, (long)message, sizeof(message) - 1, 0);
+      os_write(2, message, sizeof(message) - 1);
       hub_key_warning = 1;
     }
     hub_disconnect();
     return;
   }
   hub_key_warning = 0;
-  hub_fd = call4(N_socket, 2, SOCKET_STREAM, 0, 0);
+  hub_fd = open_socket(SOCKET_STREAM);
   if (hub_fd < 0) {
     hub_disconnect();
     return;
   }
   int one = 1; /* IPPROTO_TCP, TCP_NODELAY: frames are already batched. */
+#ifdef __APPLE__
+  setsockopt(hub_fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+  int seconds = (int)((transport_timeout_ms(hub_publication_ms) + 999) / 1000);
+  setsockopt(hub_fd, IPPROTO_TCP, TCP_RXT_CONNDROPTIME, &seconds, sizeof(seconds));
+#else
   call6(N_setsockopt, hub_fd, 6, 1, (long)&one, sizeof(one), 0);
   /* TCP_USER_TIMEOUT: a hub that stops acknowledging, as on a lost route,
    * drops the stream after the hub's own idle limit instead of after the
@@ -167,8 +179,8 @@ static void hub_open(void) {
   u32 unacknowledged_ms = transport_timeout_ms(hub_publication_ms);
   call6(N_setsockopt, hub_fd, 6, 18, (long)&unacknowledged_ms,
         sizeof(unacknowledged_ms), 0);
-  long result = call4(N_connect, hub_fd, (long)&hub_endpoint,
-                      sizeof(hub_endpoint), 0);
+#endif
+  long result = connect_socket(hub_fd, &hub_endpoint);
   if (result < 0 && result != -115) /* EINPROGRESS */
     hub_disconnect();
   else {
@@ -190,16 +202,16 @@ static void hub_connect(void) {
   struct endpoint server;
   nameserver(hub_nameserver, &server);
   u16 query_id;
-  if (call4(N_getrandom, (long)&query_id, sizeof(query_id), 0, 0) != sizeof(query_id)) {
+  if (random_bytes(&query_id, sizeof(query_id)) != sizeof(query_id)) {
     hub_resolve_failed();
     return;
   }
   u8 *query = outbox + DNS_PACKET_BYTES + 1;
   u32 n = dns_query(query, query_id, hub_name, hub_name_bytes);
-  hub_fd = call4(N_socket, 2, SOCKET_DATAGRAM, 0, 0);
+  hub_fd = open_socket(SOCKET_DATAGRAM);
   if (hub_fd < 0 ||
-      call4(N_connect, hub_fd, (long)&server, sizeof(server), 0) < 0 ||
-      call6(N_send, hub_fd, (long)query, n, SEND_FLAGS, 0, 0) != (long)n) {
+      connect_socket(hub_fd, &server) < 0 ||
+      send_socket(hub_fd, query, n) != (long)n) {
     hub_resolve_failed();
     return;
   }
@@ -207,7 +219,7 @@ static void hub_connect(void) {
   hub_retry_at = clock_ns(1) + HUB_RESOLVE_NS;
 }
 static void hub_resolved(void) {
-  long n = call4(N_read, hub_fd, (long)outbox, DNS_PACKET_BYTES + 1, 0);
+  long n = os_read(hub_fd, outbox, DNS_PACKET_BYTES + 1);
   if (n == -4 || n == -11)
     return;
   if (n < 0) {
@@ -217,7 +229,7 @@ static void hub_resolved(void) {
   if (!dns_answer(outbox, (u32)n, outbox + DNS_PACKET_BYTES + 1,
                   hub_name_bytes + 2, hub_endpoint.address))
     return;
-  call4(N_close, hub_fd, 0, 0, 0);
+  close_file(hub_fd);
   hub_fd = -1;
   hub_open();
 }
@@ -236,7 +248,7 @@ static void hub_greet(void) {
   payload[4] = host_name_bytes;
   memcpy(payload + 5, host_name, host_name_bytes);
   noise_start(&hub_handshake, open, open_bytes, device_key);
-  if (call4(N_getrandom, (long)secret, NOISE_KEY, 0, 0) != NOISE_KEY) {
+  if (random_bytes(secret, NOISE_KEY) != NOISE_KEY) {
     hub_disconnect();
     return;
   }
@@ -295,8 +307,7 @@ static void hub_receive(void) {
   u32 expect = hub_state == HUB_GREETING   ? MESSAGE_HEADER + NOISE_HANDSHAKE_MIN
                : hub_state == HUB_RESUMING ? MESSAGE_HEADER + RESUME_BYTES + NOISE_TAG
                                            : 1;
-  long n = call4(N_read, hub_fd, (long)(hub_reply + hub_received),
-                 expect - hub_received, 0);
+  long n = os_read(hub_fd, (hub_reply + hub_received), expect - hub_received);
   if (n == -4 || n == -11)
     return;
   /* EOF, an error, or bytes after RESUME: the hub sends nothing else. */
@@ -354,7 +365,7 @@ static void hub_send_snapshots(void) {
     hub_owed &= (u8)~OWE_LIVE;
   if (!(hub_owed & OWE_DISKS))
     return;
-  long fd = openat(live_directory_fd, DISKS_FILE, RDONLY | NOFOLLOW, 0);
+  long fd = open_file(live_directory_fd, DISKS_FILE, RDONLY | NOFOLLOW, 0);
   if (fd < 0)
     return;
   i64 size = seek_file(fd, 0, 2);
@@ -367,12 +378,11 @@ static void hub_send_snapshots(void) {
     outbox_seal(FRAME_HEADER + (u32)size);
     hub_owed &= (u8)~OWE_DISKS;
   }
-  call4(N_close, fd, 0, 0, 0);
+  close_file(fd);
 }
 static void hub_flush(void) {
   while (outbox_start < outbox_end) {
-    long n = call6(N_send, hub_fd, (long)(outbox + outbox_start),
-                   outbox_end - outbox_start, SEND_FLAGS, 0, 0);
+    long n = send_socket(hub_fd, (outbox + outbox_start), outbox_end - outbox_start);
     if (n == -4)
       continue;
     if (n == -11)
@@ -440,9 +450,9 @@ static void wait_for_sample(u64 deadline) {
     }
     if (hub_state == HUB_STREAMING && hub_backfill())
       hub_send_snapshots();
-    struct poll_entry e = {(int)hub_fd, POLL_IN, 0};
+    struct poll_entry e = {(int)hub_fd, POLLIN, 0};
     if (hub_state == HUB_CONNECTING || outbox_start < outbox_end)
-      e.events |= POLL_OUT;
+      e.events |= POLLOUT;
     u64 wake = hub_state != HUB_STREAMING && hub_retry_at < deadline
                    ? hub_retry_at
                    : deadline;
@@ -465,9 +475,9 @@ static void wait_for_sample(u64 deadline) {
       hub_greet(); /* connected */
       continue;
     }
-    if (e.revents & POLL_IN)
+    if (e.revents & POLLIN)
       hub_receive();
-    if (hub_state != HUB_IDLE && (e.revents & POLL_OUT))
+    if (hub_state != HUB_IDLE && (e.revents & POLLOUT))
       hub_flush();
   }
 }

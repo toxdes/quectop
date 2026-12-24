@@ -31,7 +31,7 @@ Here, `N` is the CPU count, `F` the number of frequency policies, `I` the interf
 | 1 | `N` per-core CPU busy | 10 | 0.1% steps |
 | 2 | Nine values: CPU overall, user, system, iowait, CPU pressure, memory pressure, I/O pressure, memory used, and swap used | 10 | 0.1% steps |
 | 3 | Temperature | 12 | 0.1 °C steps, biased by 2048 |
-| 4 | `F` frequencies | `W` | MHz. `W` is 1–16, from the highest `cpuinfo_max_freq`. |
+| 4 | `F` frequencies | `W` | MHz. `W` is 1–16, from the highest Linux `cpuinfo_max_freq` or Apple Silicon frequency table entry. |
 | 5 | Receive, then transmit, for each interface | 14 | 10-bit mantissa (0–999), 2-bit decimal count (0–2), and 2-bit unit (B, KB, MB, or GB) |
 
 A full value set takes `V = 10(N+9) + 12 + FW + 28I` bits. A rate above 999 GB/s stops the probe with an error.
@@ -43,7 +43,7 @@ The minimum set covers only memory, swap, temperature, and frequencies. It takes
 Device metadata follows each file header. The probe compares it byte for byte on restart.
 
 1. CPU IDs, each `id_bits` wide. `id_bits` is the smallest width that holds the highest ID.
-2. `F` pairs of the policy's first CPU ID (`id_bits`) and a 1-bit source flag. The flag is `1` for `cpuinfo_cur_freq` and `0` for `scaling_cur_freq`.
+2. `F` pairs of the policy's first CPU ID (`id_bits`) and a 1-bit source flag. Linux sets the flag to `1` for `cpuinfo_cur_freq` and `0` for `scaling_cur_freq`. Apple Silicon uses one pair per core and sets the flag to `1` for hardware residency counters.
 3. Padding to a byte.
 4. `I` interface names, each a `u8` length (1–15) and the name bytes.
 
@@ -121,6 +121,8 @@ The payload holds these fields, in order:
 7. FNV-1a over the whole file.
 
 ### Service entries
+
+macOS uses `user/LABEL` or `system/LABEL` as the name. Linux service names cannot contain a slash. For launchd, RSS and age refer to the main process. Cgroup memory and other detail fields are absent.
 
 | Field | Encoding |
 | --- | --- |

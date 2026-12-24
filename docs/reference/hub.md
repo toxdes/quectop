@@ -72,7 +72,7 @@ The data directory is the web root.
 | Path | Contents |
 | --- | --- |
 | `index.html`, `style.css`, `app.js` | The dashboard. The hub installs them at startup when their revision changes. |
-| `hosts.txt` | One line for each host: `ID`, a tab, `1` or `0` for connected, a tab, and the host name. |
+| `hosts.txt` | One line per device with tab-separated ID, connection state (`1` or `0`), host name and optional decimal metric mask. |
 | `h/ID/` | One host's replica: `1h.v1.bin`, `1d.v1.bin`, `7d.v1.bin`, `30d.v1.bin`, `90d.v1.bin`, `live.v1.bin`, and `disks.v1.bin`. |
 | `.*` | Temporary files and the asset revision marker. Do not serve them. |
 
@@ -81,6 +81,10 @@ The data directory is the web root.
 - The hub replaces snapshots and `hosts.txt` atomically.
 - It writes history buckets in place, and the dashboard checks each bucket's checksum.
 - At startup, `hosts.txt` lists hosts from earlier runs as offline until their probes connect again.
+
+### Metric mask
+
+The hub derives the mask from validated snapshots. In bit order from 0 to 10 the flags indicate iowait, CPU pressure, memory pressure, I/O pressure, live data, swap, temperature, frequency, network, services and disks. The hub remembers sensor readings across gaps and relearns them on reconnect once CPU deltas are available. It accepts older three-column indexes.
 
 ### Asset revision
 

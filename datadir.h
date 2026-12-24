@@ -5,7 +5,7 @@ static void make_directories(char *path, const char *what) {
       continue;
     char saved = *p;
     *p = 0;
-    long result = call4(N_mkdir, AT_CWD, (long)path, 0755, 0);
+    long result = make_directory(AT_CWD, path);
     *p = saved;
     if (result < 0 && result != -17) /* EEXIST is checked by the caller. */
       fail(what);
@@ -40,10 +40,10 @@ static long prepare_data_directory(const char **directory, char **env) {
     }
   }
   *end = 0;
-  long fd = openat(AT_CWD, start, RDONLY | DIRECTORY, 0);
+  long fd = open_file(AT_CWD, start, RDONLY | DIRECTORY, 0);
   if (fd == -2) { /* ENOENT */
     make_directories(start, "cannot create data directory");
-    fd = openat(AT_CWD, start, RDONLY | DIRECTORY, 0);
+    fd = open_file(AT_CWD, start, RDONLY | DIRECTORY, 0);
   }
   check(fd, "cannot open output directory");
   *directory = start;

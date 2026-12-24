@@ -25,11 +25,10 @@ static int next_line(struct lines *r, const char **line, u32 *bytes) {
       r->skipping = 1;
       left = 0;
     }
-    memcpy(input, input + r->at, left); /* forward copy; dst < src */
+    move_bytes(input, input + r->at, left);
     r->at = 0;
     r->end = left;
-    long n = r->fd < 0 ? 0 : call4(N_read, r->fd, (long)(input + left),
-                                   sizeof(input) - left, 0);
+    long n = r->fd < 0 ? 0 : os_read(r->fd, (input + left), sizeof(input) - left);
     if (n == -4)
       continue;
     if (n <= 0) { /* a last line without a newline still counts */
@@ -42,11 +41,11 @@ static int next_line(struct lines *r, const char **line, u32 *bytes) {
   }
 }
 static struct lines open_lines(const char *path) {
-  return (struct lines){openat(AT_CWD, path, RDONLY, 0), 0, 0, 0};
+  return (struct lines){open_file(AT_CWD, path, RDONLY, 0), 0, 0, 0};
 }
 static void close_lines(struct lines *r) {
   if (r->fd >= 0)
-    call4(N_close, r->fd, 0, 0, 0);
+    close_file(r->fd);
 }
 /* Next whitespace-separated word before any '#'; 0 at the end. */
 static u32 word(const char *line, u32 bytes, u32 *at, const char **start) {

@@ -3,6 +3,14 @@
 #define KEY_BYTES 32
 
 static int regular_file(long fd, u32 *links) {
+#ifdef __APPLE__
+  struct stat info;
+  if (fstat(fd, &info) < 0 || !S_ISREG(info.st_mode))
+    return -1;
+  if (links)
+    *links = info.st_nlink;
+  return info.st_mode;
+#else
   u8 info[256]; /* struct statx */
   u32 mask = links ? 7 : 3; /* STATX_TYPE | STATX_MODE [| STATX_NLINK] */
   if (call6(N_statx, fd, (long)"", 0x1000 /* AT_EMPTY_PATH */,
@@ -12,6 +20,7 @@ static int regular_file(long fd, u32 *links) {
   if (links)
     *links = load_le32(info + 16);
   return (mode & 0170000) == 0100000 ? mode : -1;
+#endif
 }
 
 /* A regular file accessible only to its owner. */

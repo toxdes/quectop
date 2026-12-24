@@ -6,7 +6,7 @@ The dashboard is `index.html`, `style.css`, and `app.js` in the hub's data direc
 
 The dashboard reads these files, in order:
 
-1. `hosts.txt`, on every poll, to list the hosts and their connection state.
+1. `hosts.txt`, on every poll, to list devices, connection state and available metrics.
 2. `h/ID/live.v1.bin` of each device in the current view, every 15 s while the tab is visible. Polling stops while the tab is hidden.
 3. The history file of the selected range, for each device with a chart in the view, when its live snapshot reports a new committed window.
 4. `h/ID/disks.v1.bin`, for each device with a Disks tile in the view, when its live snapshot reports a new capacity snapshot.
@@ -19,10 +19,14 @@ The view picker in the header lists each device and each saved board.
 
 | View | Shows | URL |
 | --- | --- | --- |
-| Device | Every tile of one device, in a fixed order. The Services tile appears only when the device tracks services. | `?host=ID` |
+| Device | The device's available tiles in a fixed order. | `?host=ID` |
 | Board | A named list of tiles. Each tile shows one metric of one device. | `?board=NAME&tiles=ID~METRIC,…`, with `~COL.ROW` after a pinned tile |
 
 The URL holds the whole view, so a copied link opens the same view in another browser. The link button next to the title copies the URL.
+
+The metric picker follows the selected device. A device with no swap has no swap tile or RAM chart toggle. CPU and pressure charts include only reported series. Optional sensors appear after their first reading. A missed reading leaves a gap. Offline devices keep their last known metrics.
+
+If a metric disappears, its saved tile stays in the board configuration. Edit mode lets you remove it. The tile reappears automatically when the metric returns.
 
 ### Boards
 
@@ -63,7 +67,7 @@ On a board, the status line counts offline and stale devices and devices that fa
 | Temperature | Latest reading, in °C | |
 | Network | Upload and download rates, such as `↑405.0K ↓4.1M`, in decimal units (K = 1000 bytes) | Show the next interface in every tile of that device. |
 
-"Free" memory is `MemAvailable`, which includes cache that the kernel can reclaim.
+"Free" memory is Linux `MemAvailable` or the remaining RAM after the macOS estimate of used memory.
 
 ## Charts
 
@@ -73,7 +77,7 @@ On a board, the status line counts offline and stale devices and devices that fa
 | CPU usage | User, system, and iowait |
 | Pressure | CPU, memory, and I/O stall share (PSI `some`) |
 | Memory | RAM or swap used. The panel's button switches between them. |
-| Frequency | Each CPU frequency policy, in GHz |
+| Frequency | Each Linux CPU frequency policy or Apple Silicon core, in GHz |
 | Temperature | °C |
 | Network | Receive and transmit rate of the selected interface |
 
@@ -102,6 +106,8 @@ A missing window is a gap, not zero.
 ### Frequency source
 
 A frequency series from `scaling_cur_freq` is labeled as driver-reported. Neither frequency nor temperature alone proves throttling.
+
+On Apple Silicon the hardware counters measure time at each speed. The chart averages only active time for each core. An idle core has no reading for that sample.
 
 ### Bars mode
 
@@ -132,4 +138,4 @@ Available space can be smaller than total minus used, because filesystems reserv
 
 ## Services panel
 
-In a device view, the **Services** panel appears only when the probe runs with `--services`. It shows PSS by default. The selector switches to **RSS**, **Private**, or **Cgroup**. **Breakdown** under each name shows every figure. A missing figure shows `—`. See [Track service memory](../how-to/track-service-memory.md).
+The **Services** panel appears when the probe tracks services. The selector offers the measurements seen for those services, preferring PSS. **Breakdown** shows the available figures for each service. See [Track service memory](../how-to/track-service-memory.md).

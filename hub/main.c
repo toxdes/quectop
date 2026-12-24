@@ -1,7 +1,7 @@
 /* quectop-hub: receives probe streams and keeps DATA a static site: the
  * dashboard, hosts.txt and each host's replica files. Any static server can
  * serve DATA; --http adds a built-in one. Single-threaded, nonblocking. */
-#include "../linux.h"
+#include "../platform.h"
 #define PROGRAM_NAME "quectop-hub"
 #include "../protocol.h"
 #include "../.build/assets.h"
@@ -33,18 +33,18 @@ static void install_assets(void) {
   } assets[] = {{".style.css.tmp", "style.css", asset_style, asset_style_end},
                 {".app.js.tmp", "app.js", asset_app, asset_app_end},
                 {".index.html.tmp", "index.html", asset_index, asset_index_end}};
-  long fd = openat(data_fd, ".assets.revision", RDONLY | NOFOLLOW, 0);
-  long n = fd < 0 ? 0 : call4(N_read, fd, (long)input, sizeof(revision), 0);
+  long fd = open_file(data_fd, ".assets.revision", RDONLY | NOFOLLOW, 0);
+  long n = fd < 0 ? 0 : os_read(fd, input, sizeof(revision));
   if (fd >= 0)
-    call4(N_close, fd, 0, 0, 0);
+    close_file(fd);
   int current = n == sizeof(revision) - 1;
   for (u32 i = 0; current && i < sizeof(revision) - 1; ++i)
     current = input[i] == revision[i];
   for (u32 i = 0; current && i < 3; ++i) {
-    fd = openat(data_fd, assets[i].name, RDONLY | NOFOLLOW, 0);
+    fd = open_file(data_fd, assets[i].name, RDONLY | NOFOLLOW, 0);
     current = fd >= 0;
     if (fd >= 0)
-      call4(N_close, fd, 0, 0, 0);
+      close_file(fd);
   }
   if (current)
     return;
@@ -69,12 +69,20 @@ static long listen_on(const char *spec, const char *what, struct endpoint *at) {
     fail(what);
   if (at)
     *at = e;
-  long fd = call4(N_socket, 2, SOCKET_STREAM, 0, 0);
+  long fd = open_socket(SOCKET_STREAM);
   check(fd, "cannot create socket");
+#ifdef __APPLE__
+  struct sockaddr_in address = socket_address(&e);
+  int one = 1;
+  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+  check(bind(fd, (struct sockaddr *)&address, sizeof(address)), "cannot bind address");
+  check(listen(fd, 64), "cannot listen");
+#else
   int one = 1; /* SOL_SOCKET, SO_REUSEADDR: restart without TIME_WAIT delay */
   call6(N_setsockopt, fd, 1, 2, (long)&one, sizeof(one), 0);
   check(call4(N_bind, fd, (long)&e, sizeof(e), 0), "cannot bind address");
   check(call4(N_listen, fd, 64, 0, 0), "cannot listen");
+#endif
   return fd;
 }
 
@@ -104,10 +112,14 @@ static void help(void) {
   write_all(1, s, sizeof(s) - 1);
 }
 
+#ifdef __APPLE__
+int main(int argc, char **argv, char **env) {
+#else
 void entry(long *stack) __attribute__((noreturn));
 void entry(long *stack) {
   int argc = (int)stack[0];
   char **argv = (char **)(stack + 1);
+#endif
   const char *probes_spec = "127.0.0.1:7070", *http_spec = 0, *directory = 0,
              *keys = 0, *new_device = 0;
   for (int i = 1; i < argc; ++i) {
@@ -140,27 +152,30 @@ void entry(long *stack) {
   }
   if (cors_origin && (!http_spec || !valid_origin(cors_origin)))
     fail("--cors needs --http and one origin, such as https://example.com");
-  set_keys_path(keys, argv + argc + 1);
+  set_keys_path(keys, PROGRAM_ENV);
   if (new_device) {
     add_device(new_device);
     finish(0);
   }
-  data_fd = prepare_data_directory(&directory, argv + argc + 1);
-  check(call4(N_flock, data_fd, 6, 0, 0),
+  data_fd = prepare_data_directory(&directory, PROGRAM_ENV);
+  check(lock_file(data_fd, 1),
         "another quectop-hub owns this data directory");
   install_assets();
+#ifdef __APPLE__
+  raise_file_limit();
+#endif
   load_hosts();
   struct endpoint probes_at;
   long probe_listener = listen_on(probes_spec, "--probes needs IPV4:PORT", &probes_at);
   keys_required = probes_at.address[0] != 127;
-  long keys_fd = openat(AT_CWD, keys_path, RDONLY | NONBLOCK, 0);
+  long keys_fd = open_file(AT_CWD, keys_path, RDONLY | NONBLOCK, 0);
   if (keys_fd < 0 && keys_required)
     fail("--probes beyond 127.0.0.1 needs device keys; add one with "
          "--add-device NAME");
   if (keys_fd >= 0 && !private_file(keys_fd))
     fail(PRIVATE_KEYS_FILE);
   if (keys_fd >= 0)
-    call4(N_close, keys_fd, 0, 0, 0);
+    close_file(keys_fd);
   long http_listener =
       http_spec ? listen_on(http_spec, "--http needs IPV4:PORT", 0) : -1;
   for (u32 i = 0; i < MAX_PROBES; ++i)
@@ -178,8 +193,8 @@ void entry(long *stack) {
     if (hosts_retry_at && now >= hosts_retry_at)
       publish_hosts();
     u32 count = 2, scan_index = MAX_PROBES;
-    entries[0] = (struct poll_entry){(int)probe_listener, POLL_IN, 0};
-    entries[1] = (struct poll_entry){(int)http_listener, POLL_IN, 0}; /* -1: ignored */
+    entries[0] = (struct poll_entry){(int)probe_listener, POLLIN, 0};
+    entries[1] = (struct poll_entry){(int)http_listener, POLLIN, 0}; /* -1: ignored */
     for (u32 i = 0; i < MAX_PROBES; ++i) {
       struct probe *a = &probes[i];
       if (a->fd < 0)
@@ -195,7 +210,7 @@ void entry(long *stack) {
           (scan_index == MAX_PROBES || (scan_index < scan_from && i >= scan_from)))
         scan_index = i;
       owners[count] = a;
-      entries[count++] = (struct poll_entry){(int)a->fd, POLL_IN, 0};
+      entries[count++] = (struct poll_entry){(int)a->fd, POLLIN, 0};
     }
     u32 probes_end = count;
     for (u32 i = 0; i < MAX_CLIENTS; ++i) {
@@ -210,7 +225,7 @@ void entry(long *stack) {
         deadline = c->deadline;
       owners[count] = c;
       entries[count++] =
-          (struct poll_entry){(int)c->fd, c->head_bytes ? POLL_OUT : POLL_IN, 0};
+          (struct poll_entry){(int)c->fd, c->head_bytes ? POLLOUT : POLLIN, 0};
     }
     if (hosts_retry_at && hosts_retry_at < deadline)
       deadline = hosts_retry_at;

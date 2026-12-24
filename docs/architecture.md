@@ -29,33 +29,35 @@ This design limits the effect of outages. While the network or the hub is unavai
 
 ## Runtime environment
 
-Both binaries call the Linux kernel directly through `linux.h` and do not use a C library. `start.S` and `boot.c` replace the C runtime startup code. `runtime.h` supplies the few helpers that libc would otherwise provide.
+The compiler selects the platform in `platform.h`. On Linux both binaries call the kernel directly through `linux.h`. `start.S` and `boot.c` replace the C runtime startup code. `runtime.h` supplies the few helpers that libc would otherwise provide.
+
+The experimental [macOS build](how-to/macos.md) uses libSystem, Mach, BSD sockets and `poll`. Only the probe links IOKit and CoreFoundation. On Apple Silicon it resolves IOReport at runtime for CPU clocks. Darwin source files live under `darwin/`. The platform-specific samplers feed the same encoders, and the hub infers available metrics from the snapshots it receives.
 
 ### Reasons for avoiding libc
 
-Without libc, the binaries are fully static. They run on any system with Linux 5.1 or later and do not depend on installed library versions. They are also small: on AMD64, the probe is 58,528 bytes and the hub is 87,072 bytes. To measure the sizes again, run `make && ls -l quectop quectop-hub`.
+The Linux binaries are fully static. They run on Linux 5.1 or later and do not depend on installed library versions. To measure the sizes, run `make && ls -l quectop quectop-hub`.
 
 The disadvantage is that each system call needs a number for each architecture, and the numbers differ between AMD64, ARM64, and ARMv6. `test/abi.py` checks every call on all three architectures. The architecture is selected at compile time, so the 64-bit binaries contain no ARM32 code.
 
 ### Memory
 
-The probe determines the device layout once at startup, in `topology.h`, and then allocates one arena of the required size. Normal sampling performs no allocations. Reads from `/proc` and `/sys` share one scratch buffer, and file descriptors stay open between samples.
+The probe determines the device layout once at startup in `topology.h` and allocates one arena of the required size. Normal Linux sampling performs no allocations. Reads from `/proc` and `/sys` share one scratch buffer, and file descriptors stay open between samples. On Darwin, Mach supplies a CPU buffer to release after each sample. The probe reuses its interface buffer until it needs more space.
 
 ### Concurrency
 
-Each program runs a single thread with one event loop:
+Each program runs one event loop using `ppoll` on Linux and `poll` on macOS.
 
-- The probe sleeps until its next sample on an absolute monotonic timer. With `--hub`, it waits in `ppoll` on one nonblocking socket instead.
-- The hub waits in one `ppoll` call on all probe and HTTP connections.
+- The probe sleeps until its next sample. With `--hub`, it polls one nonblocking socket until the same deadline.
+- The hub polls all probe and HTTP connections together.
 
 ## Sampling
 
 At every `--interval-ms`, `main.c` runs these steps:
 
-1. `collect` (`sampling.h`, `proc.h`) reads the counters from `/proc` and `/sys` and converts them to fixed-precision values.
+1. `collect` reads counters from `/proc` and `/sys` on Linux or Mach and `sysctl` on macOS, then converts them to fixed-precision values.
 2. `update_tiers` (`history.h`) adds the sample to the open window of each of the five ranges: 1 hour, 1 day, 7 days, 30 days, and 90 days. Each window keeps the mean, the maximum, and the time of the maximum. Memory, swap, temperature, and frequency also keep the minimum. The raw sample is then discarded.
 3. A window that closes becomes one fixed-size record. The record is written to the slot that its start time selects, so the file needs no write cursor. The 1h range batches its records into writes of about 1 KiB.
-4. At every `--publish-ms`, the probe writes `live.v1.bin` atomically. The snapshot holds the latest sample, the open windows, the 1h records not yet written, and the service figures. In the same step, the probe checks for mount changes (`disks.h`) and queries services (`services.h`).
+4. At every `--publish-ms`, the probe checks for mount changes and writes `live.v1.bin` atomically. The snapshot holds the latest sample, the open windows, the 1h records not yet written and, on Linux, any configured service figures.
 
 History files have a fixed size, set when they are created. A 1000-point history for a four-core machine takes about 390 KiB across the five files. The probe never reads history back into memory.
 
@@ -107,7 +109,7 @@ Every connection uses the [Noise](https://noiseprotocol.org/) handshake `Noise_N
 - The hub accepts only devices listed in the keys file, unless it listens on loopback only.
 - Both programs refuse key files that other users can read.
 - The hub has fixed limits: 64 probes, 32 HTTP clients, and 10 s to complete a handshake.
-- The binaries are static position-independent executables, with address space layout randomization, read-only relocations, and stack protection.
+- The Linux binaries are static position-independent executables, with address space layout randomization, read-only relocations, and stack protection.
 
 ### Known limitations
 

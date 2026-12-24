@@ -33,7 +33,7 @@ static int same_id(const char *a, u32 a_bytes, const char *b, u32 b_bytes) {
 }
 /* Copies id's key; zeros when no keys file is required. 0 when id is unlisted. */
 static int device_key(const char *id, u32 id_bytes, u8 key[KEY_BYTES]) {
-  struct lines r = {.fd = openat(AT_CWD, keys_path, RDONLY | NONBLOCK, 0)};
+  struct lines r = {.fd = open_file(AT_CWD, keys_path, RDONLY | NONBLOCK, 0)};
   memset(key, 0, KEY_BYTES);
   if (r.fd == -2 && !keys_required) /* ENOENT */
     return 1;
@@ -68,11 +68,11 @@ static void add_device(const char *id) {
     make_directories(keys_path, "cannot create keys directory");
     *slash = '/';
   }
-  long fd = openat(AT_CWD, keys_path, RDWR | CREATE | APPEND | NONBLOCK | NOFOLLOW, 0600);
+  long fd = open_file(AT_CWD, keys_path, RDWR | CREATE | APPEND | NONBLOCK | NOFOLLOW, 0600);
   check(fd, "cannot open keys file");
   if (!private_file(fd))
     fail(PRIVATE_KEYS_FILE);
-  check(call4(N_flock, fd, 2, 0, 0), "cannot lock keys file");
+  check(lock_file(fd, 0), "cannot lock keys file");
   struct lines r = {.fd = fd};
   const char *line, *listed;
   u32 n, listed_bytes;
@@ -81,7 +81,7 @@ static void add_device(const char *id) {
     if (parse_key_line(line, n, &listed, &listed_bytes, key) &&
         same_id(listed, listed_bytes, id, id_bytes))
       fail("this device already has a key; delete its line to replace it");
-  if (call4(N_getrandom, (long)key, KEY_BYTES, 0, 0) != KEY_BYTES)
+  if (random_bytes(key, KEY_BYTES) != KEY_BYTES)
     fail("cannot read random bytes");
   char out[1 + HOST_ID_MAX + 1 + 2 * KEY_BYTES + 1], *p = out;
   i64 size = seek_file(fd, 0, 2);
@@ -100,7 +100,7 @@ static void add_device(const char *id) {
   }
   *p++ = '\n';
   write_all(fd, out, (unsigned long)(p - out));
-  check(call4(N_close, fd, 0, 0, 0), "keys file close failed");
+  check(close_file(fd), "keys file close failed");
   write_all(1, start, (unsigned long)(p - start));
   static const char hint[] =
       "The key was added to the keys file. Save the line above to a file on the\n"

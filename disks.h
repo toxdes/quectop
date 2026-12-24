@@ -6,13 +6,20 @@ struct disk {
   u8 valid;
 };
 static struct disk *disks;
+#ifndef __APPLE__
 static void *disk_mapping;
 static unsigned long disk_capacity, disk_mapping_bytes;
 static u32 disk_count, disk_slots;
+#else
+static u32 disk_count;
+#endif
 static const char *disk_path;
 static u64 disks_generated_ms, last_disk;
 static u32 disk_refresh_ms = 600000;
 
+#ifdef __APPLE__
+#include "darwin/disks.h"
+#else
 static char *field_token(char **line) {
   char *p = *line;
   while (*p == ' ' || *p == '\t')
@@ -72,7 +79,7 @@ static void discover_disks(void) {
   unsigned long wanted = measure_disks(&slots);
   disk_count = 0;
   if (wanted > disk_capacity) {
-    long mapped = call6(N_mmap, 0, (long)wanted, 3, 0x22, -1, 0);
+    long mapped = map_memory((long)wanted);
     check_mapping(mapped, "cannot resize mounted-filesystem storage");
     if (disk_mapping)
       call4(N_unmap, (long)disk_mapping, (long)disk_mapping_bytes, 0, 0);
@@ -125,6 +132,7 @@ static int mounts_changed(void) {
   long result = call6(N_ppoll, (long)&descriptor, 1, (long)&zero, 0, 8, 0);
   return mounts_retry || result < 0 || (descriptor.revents & 10);
 }
+#endif
 static void publish_disks(void) {
   long fd = temporary_output(live_directory_fd, "." DISKS_FILE ".tmp");
   check(fd, "cannot create filesystem snapshot");
@@ -169,9 +177,8 @@ static void publish_disks(void) {
   u8 footer[4];
   store_le32(footer, checksum);
   write_all(fd, footer, sizeof(footer));
-  check(call4(N_close, fd, 0, 0, 0), "filesystem snapshot close failed");
-  check(call4(N_rename, live_directory_fd, (long)"." DISKS_FILE ".tmp",
-              live_directory_fd, (long)DISKS_FILE),
+  check(close_file(fd), "filesystem snapshot close failed");
+  check(rename_file(live_directory_fd, "." DISKS_FILE ".tmp", DISKS_FILE),
         "filesystem snapshot rename failed");
   uplink_disks();
 }
@@ -185,7 +192,9 @@ static void refresh_disks(u64 mono) {
 }
 static void rediscover_disks(void) {
   if (mounts_changed()) {
+#ifndef __APPLE__
     discover_disks();
+#endif
     publish_disks();
     last_disk = clock_ns(7);
   }

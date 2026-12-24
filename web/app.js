@@ -50,17 +50,30 @@ function storeBoards(next) {
   boards=next;
   return true;
 }
-const hostName=id=>hosts.find(x=>x.id===id)?.name||id;
+const hostInfo=id=>hosts.find(x=>x.id===id);
+const hostName=id=>hostInfo(id)?.name||id;
+// Older host indexes have no mask. Keep their existing tiles visible.
+const hostMask=id=>hostInfo(id)?.mask??-1;
+const requiresMask={swap:32,temp:64,temperature:64,pressure:14,frequency:128,network:256,traffic:256,services:512,disks:1024};
+function available(mask,key) {
+  const bits=requiresMask[key];
+  return !bits||Boolean(mask&bits);
+}
+function metricsFor(id){
+  const mask=hostMask(id);
+  return metricKeys.filter(key=>available(mask,key));
+}
 
 function source(id) {
   let src=sources.get(id);
-  if(!src)sources.set(id,src={id,state:null,visible:[],history:null,skipped:0,disks:null,diskError:'',iface:0,changedAt:0,error:null,
+  if(!src)sources.set(id,src={id,mask:hostMask(id),state:null,visible:[],history:null,skipped:0,disks:null,diskError:'',iface:0,changedAt:0,error:null,
     touch(){for(const t of tiles)if(t.src===src)t.update();queueDraw();}});
   return src;
 }
 function render() {
   clearInspection();
-  const board=current.kind==='board',list=board?current.tiles:current.host?metricKeys.map(metric=>[current.host,metric]):[];
+  refreshPicker=null;
+  const board=current.kind==='board',list=board?current.tiles:current.host?metricsFor(current.host).map(metric=>[current.host,metric]):[];
   const retained=new Map();
   for(const [host,metric] of list)retained.set(host,retained.get(host)||isChart(metric));
   for(const [id,src] of sources) {
@@ -86,6 +99,10 @@ function fillViews() {
 }
 function updateAll() {
   for(const t of tiles) {
+    if(t.host){
+      t.el.hidden=!editing&&!available(t.src.mask,t.metric);
+      if(t.el.hidden)continue;
+    }
     t.update();
     if(t.host){const issue=sourceIssue(t.src);t.host.textContent=hostName(t.src.id)+(issue?' · '+issue:'');t.host.title=issue?t.host.textContent:'';t.host.dataset.state=issue?'error':'ok';}
   }
@@ -149,7 +166,7 @@ function redraw() {
     view.colors={theme:theme+font,font:style.getPropertyValue('--font').trim(),grid:style.getPropertyValue('--grid'),muted:style.getPropertyValue('--muted'),
       palette:Array.from({length:count},(_,k)=>k<colorNames.length?style.getPropertyValue(colorNames[k]).trim():'hsl('+((k*137.508)%360).toFixed(1)+' 55% '+lightness+')')};
   }
-  for(const t of tiles)if(isChart(t.metric))draw(t);
+  for(const t of tiles)if(!t.el.hidden&&isChart(t.metric))draw(t);
   queueInspection();
 }
 function queueDraw(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;redraw();});}
@@ -187,17 +204,21 @@ async function download(id,name,signal,expected) {
   if(expected!==undefined&&size!==expected)throw invalid();
   return size===data.length?data.buffer:data.buffer.slice(0,size);
 }
-/* Hub lines: id, connected (0/1), hostname. */
+/* Hub lines: id, connected (0/1), hostname, optional metric mask. */
 async function loadHosts(signal) {
   const text=await (await request('hosts.txt',signal)).text();
   signal.throwIfAborted();
   if(text===hostsText)return;
   hostsText=text;
-  hosts=text.split('\n').map(line=>{const[id,connected,name]=line.split('\t');return{id,connected:connected==='1',name:name||id};}).filter(x=>validHost(x.id));
+  hosts=text.split('\n').map(line=>{const[id,connected,name,mask]=line.split('\t');return{id,connected:connected==='1',name:name||id,mask:Number(mask??-1)};}).filter(x=>validHost(x.id));
   if(current.kind==='device'&&!hosts.some(x=>x.id===current.host)){
     const pick=hosts.find(x=>x.connected)||hosts[0];
     if(pick){current.host=pick.id;toURL();render();return;}
   }
+  const changed=current.kind==='device'&&sources.get(current.host)?.mask!==hostMask(current.host);
+  for(const src of sources.values())src.mask=hostMask(src.id);
+  if(changed){render();return;}
+  refreshPicker?.();
   fillViews();
 }
 /* Fetches what the view's tiles of one device need: the live snapshot,
@@ -233,7 +254,13 @@ async function refresh() {
     catch(error){if(signal.aborted)return;refreshError=error;throw error;}
     if(current.kind==='device'&&!current.host)throw noProbes;
     const needs=new Map();
-    for(const t of tiles){const need=needs.get(t.src)||{chart:false,disks:false};need.chart||=isChart(t.metric);need.disks||=t.metric==='disks';needs.set(t.src,need);}
+    for(const t of tiles){
+      const need=needs.get(t.src)||{chart:false,disks:false};
+      if(available(t.src.mask,t.metric)){
+        need.chart||=isChart(t.metric);need.disks||=t.metric==='disks';
+      }
+      needs.set(t.src,need);
+    }
     const loaded=[];
     for(const [src,need] of needs){try{loaded.push([src,await load(src,index,need,signal)]);src.error=null;}catch(error){if(signal.aborted)return;src.error=error;failure||=error;}}
     if(index!==Number(range.value))return;
@@ -338,14 +365,28 @@ function move(from,to) {
     grid.replaceChildren(...tiles.map(t=>t.el),...[...grid.children].filter(e=>e.classList.contains('add-tile')));
   });
 }
-let addHost='',addMetric=metricKeys[0];
+let addHost='',addMetric=metricKeys[0],refreshPicker;
 function addTile() {
   if(!adding||current.tiles.length>=MAX_TILES)return addTileClosed();
   const host=h('select'),metric=h('select'),add=h('button','','Add tile');
   host.setAttribute('aria-label','Device');metric.setAttribute('aria-label','Metric');
-  host.append(...hosts.map(x=>new Option(x.name,x.id)));metric.append(...metricKeys.map(key=>new Option(metricLabel(key),key)));
-  host.value=addHost||hosts[0]?.id||'';metric.value=addMetric;
-  add.addEventListener('click',()=>{const tile=[host.value,metric.value];if(!validTile(tile))return;addHost=host.value;addMetric=metric.value;current.tiles.push(tile);changed();});
+  function choose(){
+    const keys=metricsFor(host.value),last=metric.value||addMetric;
+    metric.replaceChildren(...keys.map(key=>new Option(metricLabel(key),key)));
+    metric.value=keys.includes(last)?last:keys[0];
+    add.disabled=!host.value;
+  }
+  refreshPicker=()=>{
+    const last=host.value||addHost;
+    host.replaceChildren(...hosts.map(x=>new Option(x.name,x.id)));
+    host.value=hostInfo(last)?last:hosts[0]?.id||'';choose();
+  };
+  refreshPicker();host.addEventListener('change',choose);
+  add.addEventListener('click',()=>{
+    const tile=[host.value,metric.value];
+    if(!validTile(tile)||!available(hostMask(host.value),metric.value))return;
+    addHost=host.value;addMetric=metric.value;current.tiles.push(tile);changed();
+  });
   const cancel=h('button','','Cancel');
   cancel.addEventListener('click',()=>{adding=false;render();});
   return h('div','tile add-tile',host,metric,add,cancel);

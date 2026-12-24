@@ -15,6 +15,7 @@ import shlex
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -24,6 +25,7 @@ from noise.connection import NoiseConnection
 ROOT = Path(__file__).resolve().parent.parent
 TIERS = ('1h', '1d', '7d', '30d', '90d')
 RINGS = [f'{tier}.v1.bin' for tier in TIERS]
+LOOPBACK = 'lo0' if sys.platform == 'darwin' else 'lo'
 
 
 def fnv(data, value=2166136261):
@@ -334,7 +336,7 @@ def check_keys(command, probe_command, root, ring_headers):
         key_file.chmod(0o600)
         probe = subprocess.Popen(probe_command + [
             '--data-dir', str(root / 'keyed-probe'), '--interval-ms', '100', '--publish-ms', '200',
-            '--interface', 'lo', '--hub', f'127.0.0.1:{hub.probes}', '--key-file', str(key_file)],
+            '--interface', LOOPBACK, '--hub', f'127.0.0.1:{hub.probes}', '--key-file', str(key_file)],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
             wait(lambda: listed('phone'), 'probe with --key-file not accepted')
@@ -407,6 +409,34 @@ def check_protocol(hub, ring_headers, live):
 
     first, held = session()
     assert held == (0,) * 5, held
+    if sys.platform == 'darwin' and (hub.directory / 'h' / 'Python-Probe').exists():
+        assert get(hub.http, '/h/Python-Probe/' + RINGS[0])[0] == 404
+        alias = Probe(hub.probes, b'Python-Probe')
+        assert alias.handshake()
+        alias.send(2, b'\x00' + ring_headers[0])
+        assert closed(alias.sock), 'case alias reused another host directory'
+
+    def publish(probe, fields):
+        snapshot = bytearray(live)
+        cpu = struct.unpack_from('<I', snapshot, 52)[0]
+        metadata = struct.unpack_from('<I', snapshot, 128)[0]
+        for i in range(10):
+            pos, bit = divmod(cpu + i, 8)
+            at = 144 + metadata + pos
+            snapshot[at] = (snapshot[at] & ~(1 << bit)) | (((fields >> i) & 1) << bit)
+        struct.pack_into('<I', snapshot, len(snapshot) - 4, fnv(snapshot[:-4]))
+        probe.send(5, bytes(snapshot))
+        path = hub.directory / 'h' / 'python-probe' / 'live.v1.bin'
+        wait(lambda: path.exists() and path.read_bytes() == snapshot, 'capability fixture not replicated')
+
+    def mask():
+        return next((int(row[3]) for row in hub.hosts()
+                     if row[0] == 'python-probe' and len(row) == 4), 0)
+
+    publish(first, 1 | (1 << 5) | (1 << 9))
+    wait(lambda: mask() & 0x4f == 0x44, 'partial pressure and temperature missing')
+    publish(first, 1)
+    assert mask() & 0x4f == 0x44, 'one missed reading removed a sensor'
     points, width, record_bytes, header_bytes = ring_geometry(ring_headers[0])
     start = (int(time.time()) // width - 3) * width
     record = bytearray(record_bytes)
@@ -418,6 +448,10 @@ def check_protocol(hub, ring_headers, live):
     assert stored == (header_bytes + start // width % (points - 1) * record_bytes, bytes(record))
     second, held = session()  # replaces the first stream of the same host
     assert held[0] == start and closed(first.sock)
+    publish(second, 0)
+    assert mask() & 0x4f == 0x44, 'initial counter baseline removed a sensor'
+    publish(second, 1 | (1 << 3))
+    wait(lambda: mask() & 0x4f == 1, 'new stream failed to relearn capabilities')
     damaged = bytearray(record)
     damaged[5] ^= 1
     second.send(4, b'\x00' + bytes(damaged))
@@ -499,7 +533,7 @@ def check_impostor(probe_command, root):
     listener = socket.create_server(('127.0.0.1', 0))
     probe = subprocess.Popen(probe_command + [
         '--data-dir', str(root / 'impostor-probe'), '--interval-ms', '100', '--publish-ms', '200',
-        '--interface', 'lo', '--hub', f'127.0.0.1:{listener.getsockname()[1]}', '--key-file', str(key_file)],
+        '--interface', LOOPBACK, '--hub', f'127.0.0.1:{listener.getsockname()[1]}', '--key-file', str(key_file)],
         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
         listener.settimeout(15)
@@ -610,11 +644,11 @@ def main():
         probe_data = root / 'probe'
         probe = subprocess.Popen(probe_command + [
             '--data-dir', str(probe_data), '--interval-ms', '100', '--publish-ms', '200',
-            '--interface', 'lo', '--hub', f'127.0.0.1:{hub.probes}'],
+            '--interface', LOOPBACK, '--hub', f'127.0.0.1:{hub.probes}'],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
             rows = wait(lambda: hub.alive() and [r for r in hub.hosts() if r[1] == '1'], 'probe not connected')
-            identity, _, name = rows[0]
+            identity, _, name = rows[0][:3]
             assert name == socket.gethostname()
             replica = hub.directory / 'h' / identity
             wait(lambda: (replica / 'live.v1.bin').exists() and (replica / 'disks.v1.bin').exists(),
@@ -671,9 +705,16 @@ def main():
                      'python-probe: live format version 2; this hub accepts 1; upgrade the hub'):
             assert f'quectop-hub: rejected device {line}\n' in log, (line, log)
         # Without --http the hub only maintains files; hosts.txt survives restarts.
+        with (hub.directory / 'hosts.txt').open('a') as index:
+            index.write('bad\nerror\t1\tbad-mask\toops\nlegacy\t1\told\npartial\t0\tcut')
         restarted = Hub(hub_command, hub.directory, http=False)
         restarted.start()
-        assert {row[0]: row[1:] for row in restarted.hosts()}[identity] == ['0', name], 'stored hosts listed offline'
+        restored = {row[0]: row[1:] for row in restarted.hosts()}
+        assert restored['legacy'] == ['0', 'old']
+        assert not restored.keys() & {'bad', 'error', 'partial'}
+        offline = restored[identity]
+        assert offline[:2] == ['0', name], 'stored hosts listed offline'
+        assert int(offline[2]) & 256, 'network capability survives hub restart'
         check_static_server(hub.directory, identity)
         restarted.stop()
         check_cors(hub_command, hub.directory, identity)

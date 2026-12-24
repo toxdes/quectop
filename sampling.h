@@ -1,27 +1,40 @@
 /* Device discovery, counter baselines, and resource sampling. */
 enum counter_state { COUNTER_BASELINE = 1, COUNTER_SEEN = 2 };
+#ifdef __APPLE__
+struct cpu_counters { u32 ticks[4]; };
+#else
 struct cpu_counters {
   u64 total, idle, iowait;
 };
 _Static_assert(sizeof(struct cpu_counters) == 3 * sizeof(u64),
                "CPU baseline storage size");
+#endif
 struct net_state {
   u64 previous[2];
   char name[16];
   u8 state;
 };
+#ifndef __APPLE__
 struct frequency {
   long fd;
   u32 cpu;
   u8 hardware;
 };
 static u32 *cpu_ids;
+#endif
 static u8 *cpu_state;
 static struct cpu_counters *previous_core;
 static struct net_state *networks;
+#ifndef __APPLE__
 static struct frequency *frequencies;
+#endif
 static u32 interface_count, frequency_count;
 static const char *interface;
+#ifdef __APPLE__
+static u64 last_mono, memory_kib, swap_kib;
+static u64 network_rate(u64 current, u64 old, u64 elapsed_ms);
+#include "darwin/sampling.h"
+#else
 static u64 previous_cpu[8], previous_pressure[3], last_mono, memory_kib,
     swap_kib;
 static int aggregate_valid;
@@ -114,6 +127,7 @@ static u32 discover_networks(int populate) {
   return bytes;
 }
 
+#endif
 static u64 network_rate(u64 current, u64 old, u64 elapsed_ms) {
   u64 delta = current - old;
   u64 whole = delta / elapsed_ms;
@@ -122,6 +136,7 @@ static u64 network_rate(u64 current, u64 old, u64 elapsed_ms) {
   return whole * 1000000ULL +
          delta % elapsed_ms * 1000000ULL / elapsed_ms;
 }
+#ifndef __APPLE__
 static void collect_cpu(void) {
   stream_rewind(cpu_fd);
   const char *p;
@@ -343,6 +358,7 @@ static void collect_networks(u64 elapsed) {
         (networks[i].state & COUNTER_SEEN) ? COUNTER_BASELINE : 0;
 }
 
+#endif
 static void collect(void) {
   memset(latest.valid, 0, (metrics + 7) / 8);
   memset(latest.value.small, 0, small_count * sizeof(u16));
@@ -355,10 +371,14 @@ static void collect(void) {
       elapsed = mono > last_mono ? (mono - last_mono) / 1000000 : 0;
   collect_cpu();
   collect_memory();
+#ifndef __APPLE__
   collect_pressure(mono > last_mono && last_mono ? (mono - last_mono) / 1000 : 0);
+#endif
   refresh_disks(mono);
   collect_temperature();
+#if !defined(__APPLE__) || defined(__arm64__)
   collect_frequencies();
+#endif
   collect_networks(elapsed);
   last_mono = mono;
 }

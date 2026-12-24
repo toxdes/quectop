@@ -204,6 +204,20 @@ static inline long call6(long n, long a, long b, long c, long d, long e,
 #endif
 
 #define AT_CWD (-100)
+#define open_file openat
+#define close_file(fd) call4(N_close, fd, 0, 0, 0)
+#define os_read(fd,p,n) call4(N_read, fd, (long)(p), n, 0)
+#define os_write(fd,p,n) call4(N_write, fd, (long)(p), n, 0)
+#define exit_process(code) call4(N_exit, code, 0, 0, 0)
+#define lock_file(fd,nowait) call4(N_flock, fd, (nowait) ? 6 : 2, 0, 0)
+#define make_directory(dir,name) call4(N_mkdir, dir, (long)(name), 0755, 0)
+#define remove_file(dir,name) call4(N_unlink, dir, (long)(name), 0, 0)
+#define rename_file(dir,src,dst) call4(N_rename, dir, (long)(src), dir, (long)(dst))
+#define map_memory(bytes) call6(N_mmap, 0, (long)(bytes), 3, 0x22, -1, 0)
+#define unmap_memory(p,n) call4(N_unmap, (long)(p), (long)(n), 0, 0)
+#define random_bytes(p,n) call4(N_getrandom, (long)(p), n, 0, 0)
+/* Our memcpy copies forward. All overlapping moves are towards lower addresses. */
+#define move_bytes memcpy
 #define RDONLY 0
 #define WRONLY 1
 #define RDWR 2

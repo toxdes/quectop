@@ -1,5 +1,6 @@
 /* Freestanding memory, parsing, I/O, and wire primitives. */
 
+#ifndef __APPLE__
 /* A freestanding compiler can still emit calls here for struct copies. */
 void *memcpy(void *dst, const void *src, unsigned long n) {
   volatile u8 *d = dst;
@@ -14,6 +15,7 @@ void *memset(void *dst, int value, unsigned long n) {
     *d++ = (u8)value;
   return dst;
 }
+#endif
 static unsigned long length(const char *s) {
   const char *p = s;
   while (*p)
@@ -29,14 +31,14 @@ static int equal(const char *a, const char *b) {
 }
 static void finish(int code) __attribute__((noreturn));
 static void finish(int code) {
-  call4(N_exit, code, 0, 0, 0);
+  exit_process(code);
   __builtin_unreachable();
 }
 static inline __attribute__((always_inline)) int
 try_write_all(long fd, const void *data, unsigned long bytes) {
   const char *p = data;
   while (bytes) {
-    long n = call4(N_write, fd, (long)p, bytes, 0);
+    long n = os_write(fd, p, bytes);
     if (n == -4)
       continue;
     if (n <= 0)
@@ -49,7 +51,7 @@ try_write_all(long fd, const void *data, unsigned long bytes) {
 static void write_all(long fd, const void *data, unsigned long bytes) {
   if (!try_write_all(fd, data, bytes)) {
     const char m[] = PROGRAM_NAME ": write failed\n";
-    call4(N_write, 2, (long)m, sizeof(m) - 1, 0);
+    os_write(2, m, sizeof(m) - 1);
     finish(1);
   }
 }
@@ -74,10 +76,10 @@ static void check_mapping(long result, const char *s) {
 #endif
 static long temporary_output_mode(long directory, const char *name, long mode) {
   /* Recreate leftovers instead of truncating hardlinks or opening FIFOs. */
-  long result = call4(N_unlink, directory, (long)name, 0, 0);
+  long result = remove_file(directory, name);
   if (result < 0 && result != -2)
     return result;
-  return openat(directory, name, WRONLY | CREATE | EXCL | NOFOLLOW, mode);
+  return open_file(directory, name, WRONLY | CREATE | EXCL | NOFOLLOW, mode);
 }
 static long temporary_output(long directory, const char *name) {
   return temporary_output_mode(directory, name, 0644);
@@ -180,7 +182,7 @@ static void put(u8 *dest, u32 *position, u64 value, u32 bits) {
   }
 }
 
-static char *decimal(char *p, u32 value) {
+static inline char *decimal(char *p, u32 value) {
   char digits[10];
   u32 n = 0;
   do {

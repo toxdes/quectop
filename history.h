@@ -189,9 +189,8 @@ static void publish_live(void) {
   long fd = temporary_output(live_directory_fd, "." LIVE_FILE ".tmp");
   check(fd, "cannot create live snapshot");
   write_all(fd, live, bytes);
-  check(call4(N_close, fd, 0, 0, 0), "live snapshot close failed");
-  check(call4(N_rename, live_directory_fd, (long)"." LIVE_FILE ".tmp",
-              live_directory_fd, (long)LIVE_FILE),
+  check(close_file(fd), "live snapshot close failed");
+  check(rename_file(live_directory_fd, "." LIVE_FILE ".tmp", LIVE_FILE),
         "live snapshot rename failed");
 }
 /* Newest valid window start in a ring, read through live; 0 for none. */
@@ -211,11 +210,17 @@ static u32 newest_stored(const struct tier *t) {
   }
   return found;
 }
-/* utsname: six 65-byte fields; nodename is the second. Uses proc scratch. */
 static void read_host_name(void) {
+#ifdef __APPLE__
+  if (gethostname(input, sizeof(input)) < 0)
+    return;
+  const char *node = input;
+#else
+  /* Linux utsname: nodename is the second 65-byte field. */
   if (call4(N_uname, (long)input, 0, 0, 0) < 0)
     return;
   const char *node = input + 65;
+#endif
   while (host_name_bytes < sizeof(host_name) && node[host_name_bytes])
     ++host_name_bytes;
   memcpy(host_name, node, host_name_bytes);
@@ -241,7 +246,7 @@ static void open_history(void) {
     expected[58] = (u8)frequency_bits;
     store_le32(expected + 60,
                hash_more(hash(expected, HEADER_BYTES - 4), id_wire, metadata_bytes));
-    t->fd = openat(directory_fd, filenames[i], RDWR | CREATE | NOFOLLOW, 0644);
+    t->fd = open_file(directory_fd, filenames[i], RDWR | CREATE | NOFOLLOW, 0644);
     check(t->fd, "cannot open history ring");
     i64 size = seek_file(t->fd, 0, 2);
     if (size < 0)
