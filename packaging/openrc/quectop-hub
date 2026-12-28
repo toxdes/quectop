@@ -5,6 +5,7 @@ command_args="run --managed"
 command_user="quectop-hub:quectop-hub"
 supervisor="supervise-daemon"
 respawn_delay=5
+no_new_privs=yes
 extra_commands="prepare"
 umask 0077
 
@@ -20,6 +21,7 @@ prepare() {
 }
 
 start_pre() {
+    ulimit -c 0 || return 1
     [ "$(id -u quectop-hub)" -gt 0 ] || return 1
     checkpath --directory --mode 0700 --owner "$command_user" /var/lib/quectop-hub-managed
 }

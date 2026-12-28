@@ -43,7 +43,9 @@ static int local_mount(char *line, char **source, char **mount) {
   *source = field_token(&line);
   *mount = field_token(&line);
   char *type = field_token(&line);
-  if (!*source || !*mount || !type ||
+  /* A user's FUSE daemon could hold statfs forever; fuseblk needs root. */
+  if (!*source || !*mount || !type || equal(type, "fuse") ||
+      prefix(type, "fuse.") ||
       (!prefix(*source, "/dev/") && !equal(type, "zfs")))
     return 0;
   unescape_mount(*source);

@@ -35,6 +35,7 @@ static int valid_origin(const char *s) {
 }
 
 static void cancel_upload(struct client *c);
+static struct client *writer;
 static void close_client(struct client *c) {
   cancel_upload(c);
   call4(N_close, c->fd, 0, 0, 0);
@@ -47,17 +48,23 @@ static void accept_client(long listener) {
   long fd = call4(N_accept, listener, 0, 0, 0x80800); /* NONBLOCK|CLOEXEC */
   if (fd < 0)
     return;
-  for (u32 i = 0; i < MAX_CLIENTS; ++i)
-    if (clients[i].fd < 0) {
-      struct client *c = &clients[i];
-      c->role = ROLE_GUEST;
-      c->fd = fd;
-      c->file = -1;
-      c->have = c->head_bytes = c->head_sent = 0;
-      c->deadline = clock_ns(1) + CLIENT_TIMEOUT_NS;
-      return;
-    }
-  call4(N_close, fd, 0, 0, 0);
+  /* When full, the oldest client without a complete request gives way. */
+  struct client *c = 0;
+  for (u32 i = 0; i < MAX_CLIENTS && (!c || c->fd >= 0); ++i)
+    if (clients[i].fd < 0 || (!clients[i].head_bytes && writer != &clients[i] &&
+                              (!c || clients[i].deadline < c->deadline)))
+      c = &clients[i];
+  if (!c) {
+    call4(N_close, fd, 0, 0, 0);
+    return;
+  }
+  if (c->fd >= 0)
+    close_client(c);
+  c->role = ROLE_GUEST;
+  c->fd = fd;
+  c->file = -1;
+  c->have = c->head_bytes = c->head_sent = 0;
+  c->deadline = clock_ns(1) + CLIENT_TIMEOUT_NS;
 }
 
 static void respond(struct client *c, const char *status, const char *type,

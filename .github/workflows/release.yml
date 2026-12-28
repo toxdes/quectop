@@ -25,6 +25,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Test release guards
+        run: python3 .github/scripts/test_release_validate.py
+
       - name: Validate tag, version, and main ancestry
         run: python3 .github/scripts/release_validate.py validate
 
@@ -134,8 +137,9 @@ jobs:
           : "${GPG_KEY_ID:?Missing RPM signing key ID}"
           : "${GPG_PASSPHRASE:?Missing RPM passphrase}"
 
-          export GNUPGHOME="$(mktemp -d)"
-          trap 'gpgconf --kill gpg-agent; rm -rf "$GNUPGHOME"' EXIT
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          trap 'gpgconf --kill gpg-agent || true; rm -rf "$GNUPGHOME"' EXIT
 
           : "${APK_PRIVATE_KEY:?Missing Alpine signing key}"
           export APK_PRIVATE_KEY_FILE="$GNUPGHOME/toxdes.rsa"
@@ -147,9 +151,9 @@ jobs:
           uvx yesb@0.3.3 build
           rm -f "$APK_PRIVATE_KEY_FILE"
           unset APK_PRIVATE_KEY_FILE
+          unset GPG_PASSPHRASE
           python3 .github/scripts/check_packages.py
 
-          unset GPG_PASSPHRASE
           uvx yesb@0.3.3 lint
 
       - name: Verify release checksums
@@ -187,7 +191,7 @@ jobs:
 
           GNUPGHOME="$(mktemp -d)"
           export GNUPGHOME
-          trap 'gpgconf --kill gpg-agent; rm -rf "$GNUPGHOME"' EXIT
+          trap 'gpgconf --kill gpg-agent || true; rm -rf "$GNUPGHOME"' EXIT
 
           printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
           unset GPG_PRIVATE_KEY
@@ -212,7 +216,7 @@ jobs:
 
           GNUPGHOME="$(mktemp -d)"
           export GNUPGHOME
-          trap 'gpgconf --kill gpg-agent; rm -rf "$GNUPGHOME"' EXIT
+          trap 'gpgconf --kill gpg-agent || true; rm -rf "$GNUPGHOME"' EXIT
 
           printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
           unset GPG_PRIVATE_KEY

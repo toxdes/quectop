@@ -467,7 +467,7 @@ static void collect_frequencies(void) {
     if (p && (khz || number(&p, &khz)) && khz && khz <= 65535000ULL) {
       u32 mhz = (u32)((khz + 500) / 1000);
       if (mhz >= (1U << frequency_bits))
-        fail("CPU frequency exceeds packed width; use a new data directory");
+        continue; /* boosted past the advertised limit */
       latest.value.small[frequency_index + i] = (u16)mhz;
       set_valid(frequency_index + i);
     }

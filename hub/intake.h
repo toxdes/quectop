@@ -79,20 +79,24 @@ static void accept_probe(long listener) {
   long fd = call4(N_accept, listener, 0, 0, 0x80800); /* NONBLOCK|CLOEXEC */
   if (fd < 0)
     return;
-  for (u32 i = 0; i < MAX_PROBES; ++i)
-    if (probes[i].fd < 0) {
-      long mapped = call6(N_mmap, 0, PROBE_MAPPING, 3, 0x22, -1, 0);
-      if ((unsigned long)mapped >= (unsigned long)-4095)
-        break;
-      struct probe *a = &probes[i];
-      a->fd = fd;
-      a->greeting = (struct greeting *)mapped;
-      a->buffer = (u8 *)(a->greeting + 1);
-      a->timeout_ms = HELLO_TIMEOUT_MS;
-      a->last_ns = clock_ns(1);
-      return;
-    }
-  call4(N_close, fd, 0, 0, 0);
+  /* When full, the oldest unproven connection gives up its slot. */
+  struct probe *a = 0;
+  for (u32 i = 0; i < MAX_PROBES && (!a || a->fd >= 0); ++i)
+    if (probes[i].fd < 0 ||
+        (!probes[i].host && (!a || probes[i].last_ns < a->last_ns)))
+      a = &probes[i];
+  long mapped = a ? call6(N_mmap, 0, PROBE_MAPPING, 3, 0x22, -1, 0) : -1;
+  if ((unsigned long)mapped >= (unsigned long)-4095) {
+    call4(N_close, fd, 0, 0, 0);
+    return;
+  }
+  if (a->fd >= 0)
+    close_probe(a);
+  a->fd = fd;
+  a->greeting = (struct greeting *)mapped;
+  a->buffer = (u8 *)(a->greeting + 1);
+  a->timeout_ms = HELLO_TIMEOUT_MS;
+  a->last_ns = clock_ns(1);
 }
 
 static char *append(char *p, const char *s) {
@@ -100,7 +104,15 @@ static char *append(char *p, const char *s) {
     *p++ = *s++;
   return p;
 }
+/* Anyone can cause these lines, so at most 60 a minute are written. */
 static void log_rejected(const struct greeting *g, const char *reason) {
+  static u64 minute;
+  static u32 lines;
+  u64 now = clock_ns(1) / 60000000000ULL;
+  if (now != minute)
+    minute = now, lines = 0;
+  if (lines++ >= 60)
+    return;
   char line[160 + HOST_ID_MAX], *p = append(line, PROGRAM_NAME ": rejected device ");
   memcpy(p, g->id, g->id_bytes);
   p = append(p + g->id_bytes, reason);

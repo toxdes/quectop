@@ -89,14 +89,14 @@ static void session_reply(struct client *c, const char *status, const char *id,
 
 static void login(struct client *c) {
   const char *key = field(c->buffer, "x-quectop-key");
-  u64 now = clock_ns(1);
-  if (now < next_attempt) {
-    respond(c, "429 Too Many Requests", 0, 0, 1);
-    return;
-  }
   u8 digest[32];
   int n = password_length(key);
   int admin = n == 72 && prefix(key, "qtadmin_");
+  /* Only passwords can be guessed, so only they wait. */
+  if (!admin && clock_ns(1) < next_attempt) {
+    respond(c, "429 Too Many Requests", 0, 0, 1);
+    return;
+  }
   int ok = 0;
   if (admin) {
     crypto_blake2b(digest, 32, (const u8 *)key, 72);
@@ -107,7 +107,8 @@ static void login(struct client *c) {
   crypto_wipe(digest, sizeof(digest));
   crypto_wipe(c->buffer, c->have);
   if (!ok) {
-    next_attempt = now + 1000000000ULL;
+    if (!admin)
+      next_attempt = clock_ns(1) + 1000000000ULL;
     respond(c, "401 Unauthorized", 0, 0, 1);
     return;
   }

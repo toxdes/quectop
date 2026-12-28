@@ -37,7 +37,7 @@ Every message is a `u16` length, then that many bytes. The largest message is 65
 
 ## Enrollment
 
-`quectop up --token` generates and saves a 32-byte device key before connecting to the managed hub. OPEN starts with `QTEN` in place of `QTOP`. The handshake uses the invitation key. The two messages that follow have no frame header.
+`quectop up` with a single-use token generates and saves a 32-byte device key before connecting to the managed hub. OPEN starts with `QTEN` in place of `QTOP`. The handshake uses the invitation key. The two messages that follow have no frame header.
 
 1. The probe sends the device key in a sealed message.
 2. The hub checks that the invitation is still valid, replaces it with the device key and sends a sealed one-byte receipt (`1`). It then closes the connection.

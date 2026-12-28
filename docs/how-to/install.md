@@ -15,7 +15,7 @@ sudo apt update
 sudo apt install ca-certificates curl
 sudo install -d -m 0755 /etc/apt/keyrings
 key=$(mktemp) &&
-	curl -fsSL https://packages.toxdes.com/apt/pubkey.asc -o "$key" &&
+	curl --proto '=https' -fsSL https://packages.toxdes.com/apt/pubkey.asc -o "$key" &&
 	sudo install -m 0644 "$key" /etc/apt/keyrings/toxdes-archive-keyring.asc &&
 	rm "$key"
 sudo tee /etc/apt/sources.list.d/toxdes.sources >/dev/null <<'END'
@@ -97,8 +97,8 @@ name=quectop
 arch=amd64
 file=${name}_0.2.0_linux_${arch}.tar.gz
 url=https://packages.toxdes.com/releases/$file
-curl -fsSLO "$url" &&
-	curl -fsSLO "$url.sha256" &&
+curl --proto '=https' -fsSLO "$url" &&
+	curl --proto '=https' -fsSLO "$url.sha256" &&
 	sha256sum -c "$file.sha256" &&
 	tar -xzf "$file" "./usr/bin/$name" &&
 	sudo install -m 0755 "usr/bin/$name" /usr/local/bin/ &&

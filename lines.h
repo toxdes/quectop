@@ -33,6 +33,7 @@ static int next_line(struct lines *r, const char **line, u32 *bytes) {
     if (n == -4)
       continue;
     if (n <= 0) { /* a last line without a newline still counts */
+      input[left] = 0;
       *line = input;
       *bytes = r->skipping ? 0 : left;
       r->at = r->end = 0;

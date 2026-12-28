@@ -646,7 +646,7 @@ async function issue(previous){
     if(!/^qt2_[a-zA-Z0-9_.:/[\]-]+$/.test(token))throw Error('Invalid token');
     enrollForm.hidden=true;issued.hidden=false;
     // Quote [IPv6] so shells do not expand the brackets.
-    command.textContent='sudo quectop up --token '+(token[4]==='['?"'"+token+"'":token);
+    command.textContent='echo '+(token[4]==='['?"'"+token+"'":token)+' | sudo quectop up --stdin';
     $('target-id').textContent=id;
     $('expiry').textContent=new Date(Date.now()+600000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});
     copy.textContent='Copy';copy.focus();

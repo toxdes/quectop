@@ -6,6 +6,12 @@ ExecStart=/usr/bin/quectop-hub run --managed-user
 UMask=0077
 NoNewPrivileges=yes
 LimitCORE=0
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=~@mount @module @raw-io @reboot @swap @debug
 Restart=on-failure
 RestartSec=5
 

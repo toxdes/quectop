@@ -30,10 +30,10 @@ To disconnect a probe, select **Revoke** beside its name in **Settings**. Other 
 Run the command from the dashboard or `quectop-hub add` within 10 minutes. Omit `sudo` when logged in as root.
 
 ```sh
-sudo quectop up --token qt2_…
+echo qt2_… | sudo quectop up --stdin
 ```
 
-Anyone with the token can claim the device first. Command arguments may appear in shell history, process listings and audit logs. To avoid this, run `sudo quectop up` and paste only the token at the hidden prompt. For automation, send the output of `quectop-hub add web1 --quiet` through a trusted pipe to `quectop up --stdin`.
+Anyone with the token can claim the device first. The pipe keeps it out of process listings and audit logs, but shell history may record it. To avoid that too, run `sudo quectop up` and paste only the token at the hidden prompt. For automation, send the output of `quectop-hub add web1 --quiet` through a trusted pipe to `quectop up --stdin`.
 
 The probe generates its own permanent key. If enrollment is interrupted, retry the same command on that probe.
 

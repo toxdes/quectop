@@ -215,11 +215,13 @@ static void run_monitor(const struct settings *o, char **env) {
         continue;
       if (i < probes_end) {
         struct probe *a = owners[i];
-        /* An earlier stream in this pass may have replaced this one. */
+        /* An earlier stream or a new connection may have replaced this one. */
         if (a->fd == entries[i].fd)
           read_probe(a);
       } else {
         struct client *c = owners[i];
+        if (c->fd != entries[i].fd)
+          continue; /* a new client took the slot in this pass */
         if (revents & POLL_FAILED)
           close_client(c);
         else if (c->head_bytes)

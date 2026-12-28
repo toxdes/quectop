@@ -211,6 +211,11 @@ def check_http(hub, identity):
         status, headers, body = get(hub.http, path)
         assert status == 200 and body == expected, path
         assert headers['X-Content-Type-Options'] == 'nosniff'
+        assert headers['Cache-Control'] == 'no-cache'
+        assert headers['Connection'] == 'close'
+        assert headers['Referrer-Policy'] == 'no-referrer'
+        assert headers['Content-Security-Policy'] == (
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
         assert 'Access-Control-Allow-Origin' not in headers, 'same-origin only without --cors'
         status, headers, body = get(hub.http, path, method='HEAD')
         assert status == 200 and not body and int(headers['Content-Length']) == len(expected)
@@ -264,6 +269,28 @@ def check_cors(command, directory, identity):
                 assert get(hub.http, path)[1]['Access-Control-Allow-Origin'] == origin, path
         finally:
             hub.stop()
+
+
+def check_floods(command, root):
+    """Idle and rejected connections take neither the slots nor the log."""
+    hub = Hub(command, root / 'flooded')
+    hub.start()
+    idle = lambda port, count: [socket.create_connection(('127.0.0.1', port)) for _ in range(count)]
+    try:
+        proven = Probe(hub.probes, b'proven', publish=60000)
+        assert proven.handshake()
+        proven.send(9, b'future')
+        wait(lambda: ['proven', '1', 'python'] in hub.hosts(), 'probe not attached')
+        held = idle(hub.probes, 64)
+        assert Probe(hub.probes, b'late').handshake(), 'idle connections hold every probe slot'
+        held += idle(hub.http, 32)
+        assert ['proven', '1', 'python'] in hub.hosts(), 'idle connections took a connected probe'
+        for _ in range(300):
+            assert not Probe(hub.probes, b'old', version=9).handshake()
+    finally:
+        hub.stop()
+    # At most 60 lines a minute. The run may cross into a second minute.
+    assert 0 < hub.process.stderr.read().count(b'rejected device old') <= 120
 
 
 def check_keys(command, probe_command, root, ring_headers):
@@ -701,10 +728,11 @@ def main():
         check_cors(hub_command, hub.directory, identity)
         check_replica_io(hub_command, root, ring_headers, local_live)
         check_keys(hub_command, probe_command, root, ring_headers)
+        check_floods(hub_command, root)
         check_impostor(probe_command, root)
     print('hub: replication, snapshots, resume after hub restart, built-in static serving and path '
           'rejection, --cors, device keys and Noise handshake (replay, impostor hub, noiseprotocol interop), '
-          'DATA served by another static server, stream replacement and protocol rejection passed')
+          'idle and rejected connection floods, DATA served by another static server, stream replacement and protocol rejection passed')
 
 
 if __name__ == '__main__':

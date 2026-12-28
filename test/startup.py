@@ -34,6 +34,9 @@ def inspect_elf(path: Path, target: str):
     assert machine and machine[1] == MACHINES[target], path
     assert re.search(r"^\s*Type:\s+DYN\b", elf, re.MULTILINE), f"{path} must be PIE"
     assert not re.search(r"^\s*INTERP\b|\(NEEDED\)", elf, re.MULTILINE), f"{path} must be static"
+    assert re.search(r"^\s*GNU_STACK\s+.*\sRW\s", elf, re.MULTILINE), f"{path} needs a non-executable stack"
+    assert not re.search(r"^\s*LOAD\s+.*W.*E", elf, re.MULTILINE), f"{path} has a writable executable segment"
+    assert "(TEXTREL)" not in elf, f"{path} needs text relocations"
     segments = {"LOAD": [], "GNU_RELRO": []}
     for line in elf.splitlines():
         fields = line.split()

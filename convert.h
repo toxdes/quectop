@@ -347,7 +347,7 @@ static int map_v1(long dir, u32 tier, const u8 *first, struct source_ring *r) {
   v1_ring(r, width, load_le32(h + 28));
   r->header_bytes = header_bytes;
   /* Every tier shares points, interval, the device fields and metadata. */
-  int same = 1;
+  int same = header_bytes <= size;
   for (u32 i = 12; first && same && i < header_bytes; ++i)
     same = (i >= 16 && i < 24) || (i >= 28 && i < 36) || (i >= 60 && i < 64) ||
            h[i] == first[i];
@@ -359,7 +359,6 @@ static int map_v1(long dir, u32 tier, const u8 *first, struct source_ring *r) {
       load_le32(h + 48) - 1 > 31 ||
       metrics != cores + 10 + frequencies + 2 * interfaces ||
       header_bytes < HEADER_BYTES + id_bytes_of(&s, load_le32(h + 48)) ||
-      header_bytes > size ||
       (first && header_bytes != load_le32(first + 44)) ||
       width != history_width(points, interval, tier) ||
       r->record_bytes != bucket_bytes(32, metrics, v1_value_bits(&s),

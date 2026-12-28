@@ -87,7 +87,7 @@ static void convert_live(long dir) {
       v1.cores > 1048576 || v1.frequencies > v1.cores || !v1.frequency_bits ||
       v1.frequency_bits > 16 || v1.interfaces > 65535 ||
       load_le32(in + 60) != v1.cores + 10 + v1.frequencies + 2 * v1.interfaces ||
-      metadata > n) {
+      144 + (u64)metadata > n - 4) {
     finish_snapshot(dir, LIVE_FILE, &f, 0, 0);
     return;
   }

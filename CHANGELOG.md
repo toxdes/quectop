@@ -1,6 +1,21 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## Unreleased
+
+Works with 0.2.0 in either direction. Upgrade the hub and probes in any order.
+
+1. fix(hub) Idle or unauthenticated connections no longer keep devices or browsers out. When every slot is taken, the oldest connection that has not identified itself gives way.
+2. fix(hub) Wrong viewer passwords no longer delay admin sign-in.
+3. fix(hub) Log at most 60 rejected devices a minute.
+4. fix(cli) `add` and the dashboard print a command that passes the token through stdin, so it does not appear in the process list.
+5. fix(probe) Skip FUSE mounts. A stalled one could stop sampling.
+6. fix(probe) A CPU running above its advertised maximum leaves a gap in the frequency chart instead of stopping the probe.
+7. fix(probe) Read the last line of `/etc/resolv.conf` and `/etc/hosts` correctly when it has no newline.
+8. fix(history) Reject truncated v1 history before reading past its end.
+9. feat(packaging) Restrict the system services further: fewer system calls, address families and devices. Disable core dumps and new privileges under OpenRC.
+10. docs Add a [security policy](SECURITY.md).
+
+## 0.2.0
 
 1. feat(cli) Manage the probe and hub with `up`, `down`, `status` and `set`. Bare commands show status.
 2. feat(hub) Register and revoke devices from the CLI or dashboard. A single-use token expires after 10 minutes. Managed hubs require keys on every interface.

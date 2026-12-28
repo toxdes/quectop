@@ -31,7 +31,10 @@ const context=vm.createContext({document,console,location,Option,performance,URL
   devicePixelRatio:1,getComputedStyle:()=>({getPropertyValue:()=> '#567890'}),
   requestAnimationFrame(fn){frames.push(fn);return 1;},clearTimeout(){timer=null;},setTimeout(fn){timer=fn;return 1;},
   ResizeObserver:class{observe(){}},matchMedia:()=>({matches:false}),localStorage:{getItem:key=>stored[key]??null,setItem(key,value){if(failStorage)throw Error('storage unavailable');stored[key]=value;}},
-  async fetch(name){
+  async fetch(name,options){
+    if(name==='hosts.txt'||name.startsWith('h/')){
+      assert(options.cache==='no-cache'&&options.signal instanceof AbortSignal,'poll cache and abort signal');
+    }
     if(name==='hosts.txt'){if(failHosts)throw Error('index unreachable');return new Response(hostsText);}
     hostRequests.push(name);name=name.replace(/^h\/fixture\//,'');requests.push(name);
     if(failNext){failNext=false;throw Error('simulated disconnect');}
@@ -245,21 +248,21 @@ async function main(){
   assert(nodes['target-id'].textContent==='new-probe'&&nodes['open-device'].hidden,'waiting for connection');
   assert(/<div class="cmd"><code id="credential"><\/code><button type="button" id="copy">/.test(html),'copy and command share a block');
   await nodes.copy.onclick();
-  assert(nodes.copy.textContent==='Copied'&&copied===nodes.credential.textContent&&copied==='sudo quectop up --token qt2_192.0.2.10:7071/new-probe/test','copy entire command');
+  assert(nodes.copy.textContent==='Copied'&&copied===nodes.credential.textContent&&copied==='echo qt2_192.0.2.10:7071/new-probe/test | sudo quectop up --stdin','copy entire command');
   nodes['enroll-cancel'].onclick();
   assert(nodes.enroll.hidden&&!nodes['add-device'].hidden,'cancel enrollment');
   nodes['add-device'].onclick();
   assert(!nodes['enroll-form'].hidden&&nodes.issued.hidden&&!nodes['device-id'].disabled&&!nodes.credential.textContent&&nodes['add-device'].hidden,'add opens an empty form');
   nodes['device-id'].value='new-host';
   await nodes['enroll-form'].onsubmit({preventDefault:noop});
-  assert(nodes['target-id'].textContent==='new-host'&&nodes.credential.textContent.endsWith('/new-host/test'),'target matches issued command');
+  assert(nodes['target-id'].textContent==='new-host'&&nodes.credential.textContent.includes('/new-host/test | '),'target matches issued command');
   hostsText+='new-host\t1\tnew-host\n';timer();await settle();
   assert(!nodes['open-device'].hidden&&nodes['issued-state'].children[0].children[0]==='Connected','live connection status');
   nodes.done.onclick();
   assert(nodes.enroll.hidden&&!nodes.credential.textContent,'close enrollment');
   nodes['add-device'].onclick();nodes['device-id'].value='six';nodes.endpoint.value='[2001:db8::1]:7071';
   await nodes['enroll-form'].onsubmit({preventDefault:noop});
-  assert(nodes.credential.textContent==="sudo quectop up --token 'qt2_[2001:db8::1]:7071/six/test'",'quote an IPv6 token');
+  assert(nodes.credential.textContent==="echo 'qt2_[2001:db8::1]:7071/six/test' | sudo quectop up --stdin",'quote an IPv6 token');
   nodes.done.onclick();
   act(device('fixture'),'Rename').onclick();
   const input=device('fixture').children[1].children[0];
