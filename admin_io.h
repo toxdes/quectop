@@ -29,7 +29,7 @@ static long subdir(long dir, const char *name, int create);
 #elif defined(_WIN32)
 #include "windows/admin.h"
 #else
-#include "linux_admin.h"
+#include "linux/admin.h"
 #endif
 
 static long subdir(long dir, const char *name, int create) {

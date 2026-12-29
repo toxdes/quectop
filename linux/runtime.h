@@ -1,5 +1,5 @@
-#ifndef QUECTOP_LINUX_H
-#define QUECTOP_LINUX_H
+#ifndef QUECTOP_LINUX_RUNTIME_H
+#define QUECTOP_LINUX_RUNTIME_H
 
 typedef unsigned char u8;
 typedef unsigned short u16;

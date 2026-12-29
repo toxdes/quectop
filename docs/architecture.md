@@ -29,9 +29,9 @@ This design limits the effect of outages. While the network or the hub is unavai
 
 ## Runtime environment
 
-The compiler selects the platform in `platform.h`. On Linux both binaries call the kernel directly through `linux.h`. `start.S` and `boot.c` replace the C runtime startup code. `runtime.h` supplies the few helpers that libc would otherwise provide.
+The compiler selects the platform in `platform.h`. On Linux both binaries call the kernel directly through `linux/runtime.h`. `linux/start.S` and `linux/boot.c` replace the C runtime startup code. `runtime.h` supplies the few helpers that libc would otherwise provide. Linux-only source files live under `linux/`.
 
-The experimental [macOS build](how-to/macos.md) uses libSystem, Mach, BSD sockets and `poll`. Only the probe links IOKit and CoreFoundation. On Apple Silicon it resolves IOReport at runtime for CPU clocks. Darwin source files live under `darwin/`. The platform-specific samplers feed the same encoders, and the hub infers available metrics from the snapshots it receives.
+The experimental [macOS build](how-to/macos.md) uses libSystem, Mach, BSD sockets and `poll`. Only the probe links IOKit and CoreFoundation. On Apple Silicon it resolves IOReport at runtime for CPU clocks. macOS source files live under `darwin/`. The platform-specific samplers feed the same encoders, and the hub infers available metrics from the snapshots it receives.
 
 The experimental [Windows build](how-to/windows.md) has no C runtime either. Files and sampling mostly use `ntdll`, clocks read the page the kernel shares with every process, and sockets use Winsock. Its source files live under `windows/`.
 
@@ -43,9 +43,9 @@ The disadvantage is that each system call needs a number for each architecture, 
 
 ### Managed services
 
-`cli.h` separates short administration commands from foreground monitoring. `manager.h` runs the installed service manager with fixed paths and arguments: systemd or OpenRC on Linux, launchd on macOS (`darwin/launchd.h`) and the service control manager on Windows (`windows/service.h`). System commands use a fixed environment. The service runs as a separate unprivileged account. There is no management socket.
+`cli.h` separates short administration commands from foreground monitoring. `manager.h` runs the installed service manager with fixed paths and arguments: systemd or OpenRC on Linux (`linux/manager.h`), launchd on macOS (`darwin/launchd.h`) and the service control manager on Windows (`windows/service.h`). System commands use a fixed environment. The service runs as a separate unprivileged account. There is no management socket.
 
-`admin_io.h` serializes changes with a private lock. Individual settings and registry updates use a temporary file, `fsync`, rename and directory sync. `enroll.h` handles the bounded device registry. A managed process holds a read lock on byte 1 of its settings file. It locks byte 0 when the hub is listening or the probe has received RESUME. The CLI checks these locks without polling inside the monitor or writing heartbeat files. `linux_admin.h`, `darwin/admin.h` and `windows/admin.h` supply accounts, permissions and prompts. On Windows, access lists stand in for owners and modes (`windows/auth.h`), so the same checks apply.
+`admin_io.h` serializes changes with a private lock. Individual settings and registry updates use a temporary file, `fsync`, rename and directory sync. `enroll.h` handles the bounded device registry. A managed process holds a read lock on byte 1 of its settings file. It locks byte 0 when the hub is listening or the probe has received RESUME. The CLI checks these locks without polling inside the monitor or writing heartbeat files. `linux/admin.h`, `darwin/admin.h` and `windows/admin.h` supply accounts, permissions and prompts. On Windows, access lists stand in for owners and modes (`windows/auth.h`), so the same checks apply.
 
 ### Memory
 
@@ -62,7 +62,7 @@ Each program runs one event loop using `ppoll` on Linux, `poll` on macOS and `WS
 
 At every `--interval-ms`, `main.c` runs these steps:
 
-1. `collect` (`sampling.h`) reads the counters from `/proc` and `/sys` on Linux (`proc.h`), or from Mach and `sysctl` on macOS (`darwin/sampling.h`), or from `ntdll` queries and performance counters on Windows (`windows/sampling.h`), and converts them to fixed-precision values.
+1. `collect` (`sampling.h`) reads the counters from `/proc` and `/sys` on Linux (`linux/sampling.h`), or from Mach and `sysctl` on macOS (`darwin/sampling.h`), or from `ntdll` queries and performance counters on Windows (`windows/sampling.h`), and converts them to fixed-precision values.
 2. `update_tiers` (`history.h`) adds the sample to the open window of each of the seven ranges: 1 hour, 1 day, 7, 30, 90, 180, and 365 days. Each window keeps the mean, the maximum, and the time of the maximum. Memory, swap, temperature, and frequency also keep the minimum. A 1h window that holds one sample keeps only the mean. The raw sample is then discarded.
 3. A window that closes becomes one fixed-size record. The record is written to the slot that its start time selects, so the file needs no write cursor. The 1h range batches its records into writes of about 1 KiB.
 4. At every `--publish-ms`, the probe writes `live.v2.bin` atomically. The snapshot holds the latest sample, the open windows, the 1h records not yet written, and the service figures. In the same step, the probe checks for mount changes (`disks.h`) and queries services (`services.h`).
@@ -140,16 +140,17 @@ Every connection uses the [Noise](https://noiseprotocol.org/) handshake `Noise_N
 | --- | --- |
 | `main.c` | Probe options and the sample loop |
 | `topology.h` | Device discovery and the startup arena |
-| `sampling.h`, `proc.h`, `metrics.h` | Reading and packing measurements |
+| `sampling.h`, `metrics.h` | Reading and packing measurements |
 | `history.h` | Ranges, history files, and the live snapshot |
 | `disks.h` | Filesystem discovery and capacity snapshots |
-| `services.h`, `service_dbus.h`, `service_memory.h` | Service state and memory |
+| `services.h` | Service state and memory |
 | `uplink.h`, `resolve.h` | Hub connection and name lookup |
 | `protocol.h`, `noise.h`, `auth.h` | Wire format, handshake, and key lines |
 | `hub/` | The hub |
 | `web/` | The dashboard. `codec.js` decodes the data files, `tiles.js` renders one metric of one device, and `app.js` loads devices and manages views and boards. |
-| `linux.h`, `runtime.h`, `net.h`, `lines.h`, `datadir.h` | System calls and shared helpers |
-| `start.S`, `boot.c`, `arm.c` | Process startup and ARMv6 integer helpers |
+| `platform.h`, `runtime.h`, `net.h`, `lines.h`, `datadir.h` | System calls and shared helpers |
+| `linux/` | System calls, process startup, ARMv6 integer helpers and the Linux side of the files above |
+| `darwin/`, `windows/` | The same for macOS and Windows |
 | `web/icons/` | [Tabler Icons](https://tabler.io/icons) 3.53.0, MIT license. Reduced to their drawing paths and inlined at build time. |
 | `vendor/monocypher/` | Cryptographic library, unmodified |
 | `test/` | Tests. See [Run the tests](how-to/run-the-tests.md). |

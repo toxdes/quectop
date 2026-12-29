@@ -36,7 +36,8 @@ PLATFORM_HEADERS = $(wildcard windows/*.h)
 ARCHIVE = quectop_$(VERSION)_$(TARGET).zip
 else
 ARCHIVE = quectop-$(TARGET).tar.gz
-STARTUP = boot.c arm.c start.S
+STARTUP = linux/boot.c linux/arm.c linux/start.S
+PLATFORM_HEADERS = $(wildcard linux/*.h)
 ifeq ($(TARGET),linux-armv6)
 ARCHFLAGS = -march=armv6 -marm -mfloat-abi=soft
 endif

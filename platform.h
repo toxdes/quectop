@@ -5,7 +5,7 @@
 #include "windows/runtime.h"
 #define PROGRAM_ENV env
 #else
-#include "linux.h"
+#include "linux/runtime.h"
 #define PROGRAM_ENV (argv + argc + 1)
 #endif
 #ifndef _WIN32

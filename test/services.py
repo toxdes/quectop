@@ -100,7 +100,7 @@ def main() -> None:
             runner = ["qemu-aarch64"]
         flags += ["-DQUECTOP_TEST_FREESTANDING", "-fno-stack-protector", "-fno-pie",
                   "-ffunction-sections", "-fdata-sections"]
-        sources += [str(ROOT / "boot.c"), str(ROOT / "arm.c"), str(ROOT / "start.S")]
+        sources += [str(ROOT / "linux/boot.c"), str(ROOT / "linux/arm.c"), str(ROOT / "linux/start.S")]
         linking = ["-nostdlib", "-static", "-Wl,-no-pie,--gc-sections,--build-id=none,-z,noexecstack"]
     with tempfile.TemporaryDirectory(prefix="quectop-services-") as temporary:
         root = Path(temporary)

@@ -1,7 +1,10 @@
 **
 !/*.c
 !/*.h
-!/start.S
+!/linux/
+!/linux/*.c
+!/linux/*.h
+!/linux/*.S
 !/Makefile
 !/LICENSE
 !/VERSION
