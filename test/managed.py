@@ -15,6 +15,20 @@ def free_ports() -> tuple[int, int]:
         return first.getsockname()[1], second.getsockname()[1]
 
 
+def connect(port: int, timeout: float) -> http.client.HTTPConnection:
+    """A command that restarts the hub returns before the hub listens again."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            connection.connect()
+            return connection
+        except ConnectionRefusedError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(.05)
+
+
 def exercise(admin: Callable[..., bytes], history: Path, key: Path,
              read: Callable[[Path], bytes] = Path.read_bytes,
              connected: Callable[[], None] = lambda: None, newline: bytes = b"\n") -> None:
@@ -25,7 +39,7 @@ def exercise(admin: Callable[..., bytes], history: Path, key: Path,
     port, web = free_ports()
 
     def request(path: str, method: str = "GET", body: bytes | None = None, **headers):
-        connection = http.client.HTTPConnection("127.0.0.1", web, timeout=5)
+        connection = connect(web, 5)
         connection.request(method, path, body, headers)
         response = connection.getresponse()
         response.body = response.read()

@@ -4,7 +4,6 @@
 import argparse
 import fcntl
 import hashlib
-import http.client
 import os
 from pathlib import Path
 import plistlib
@@ -234,6 +233,8 @@ def check_headers(response):
 
 
 def exercise(home):
+    from managed import connect  # Not beside the copy that stands in for systemctl.
+
     probe, hub = home / "quectop", home / "quectop-hub"
     env = dict(os.environ, HOME=str(home))
 
@@ -288,7 +289,7 @@ def exercise(home):
     run(hub, "set", "--http", f"127.0.0.1:{http_port}")
 
     def request(path, method="GET", body=None, **headers):
-        conn = http.client.HTTPConnection("127.0.0.1", http_port, timeout=3)
+        conn = connect(http_port, 3)
         conn.request(method, path, body=body, headers=headers)
         response = conn.getresponse()
         response.body = response.read()

@@ -633,7 +633,7 @@ def check_impostor(probe_command, root):
             hub.set_prologue(opened)
             hub.start_handshake()
             payload = hub.read_message(read_message(sock))
-            assert payload[5:5 + payload[4]] == socket.gethostname().encode(), payload
+            assert payload[5:5 + payload[4]] == socket.gethostname()[:64].encode(), payload
             sock.sendall(message(hub.write_message(b'')))
             for tier in range(len(TIERS)):
                 ring = hub.decrypt(read_message(sock))
