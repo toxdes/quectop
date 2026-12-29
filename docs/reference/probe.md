@@ -26,7 +26,7 @@ Run `quectop up` with the single-use token from the hub. Other local users can r
 | `--publish-ms N` | `30000` | 100–3600000 | Live snapshot period. Service queries and mount checks also run at this period. |
 | `--points N` | `1000` | 16–10000 | Windows per history range. |
 | `--disk-refresh-ms N` | `600000` | 1000–3600000 | Filesystem capacity refresh period. |
-| `--disk PATH` | all local filesystems | | Report capacity for this mount point only. |
+| `--disk PATH` | all local filesystems | | Report capacity for this mount point only. FUSE mounts such as sshfs are skipped, except `fuseblk`. |
 | `--thermal PATH` | a CPU sensor | | Temperature sensor file, in millidegrees Celsius. See [Temperature](#temperature). |
 | `--interface IF` | device-backed interfaces | | Track only interface `IF`. |
 | `--drive NAME` | internal whole disks | | Track I/O for block device `NAME` only, such as `sda` or `nvme0n1`. |
