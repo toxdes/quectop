@@ -12,18 +12,19 @@ static void discover_cpus(void) {
   memory_kib = memory.ullTotalPhys / 1024;
 }
 static void collect_cpu(void) {
+  /* One processor group. Windows refuses a size that is not a multiple. */
+  enum { ROOM = sizeof(SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION) * 64 };
   _Static_assert(sizeof(SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION) == 48, "kernel layout");
-  _Static_assert(sizeof(SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION) * 64 <= sizeof(input),
-                 "one processor group fits the scratch");
+  _Static_assert(ROOM <= sizeof(input), "one processor group fits the scratch");
   u64 total = 0, user = 0, system = 0;
   u32 cpu = 0;
   for (u16 group = 0; group < group_count; ++group) {
     ULONG bytes;
     if ((group_count == 1
              ? NtQuerySystemInformation(SystemProcessorPerformanceInformation, input,
-                                        sizeof(input), &bytes)
+                                        ROOM, &bytes)
              : NtQuerySystemInformationEx(SystemProcessorPerformanceInformation, &group,
-                                          sizeof(group), input, sizeof(input), &bytes)) < 0)
+                                          sizeof(group), input, ROOM, &bytes)) < 0)
       break;
     const SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION *p = (const void *)input;
     for (u32 n = bytes / sizeof(*p); n; --n, ++p, ++cpu) {

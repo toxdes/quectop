@@ -14,7 +14,8 @@ static const struct sid service_account = {1, 6, {0, 0, 0, 0, 0, 5}, {80,
     FOR_HUB ? 3429258708 : 3550441110}};
 static const struct sid local_system = {1, 1, {0, 0, 0, 0, 0, 5}, {18}},
                         administrators = {1, 2, {0, 0, 0, 0, 0, 5}, {32, 544}},
-                        local_users = {1, 2, {0, 0, 0, 0, 0, 5}, {32, 545}};
+                        local_users = {1, 2, {0, 0, 0, 0, 0, 5}, {32, 545}},
+                        owner_rights = {1, 1, {0, 0, 0, 0, 0, 3}, {4}};
 enum { ROOT_ID, USER_ID, SERVICE_ID, OTHER_ID };
 
 static const void *token_user(void) {
@@ -74,7 +75,7 @@ static struct access access_of(long fd) {
       continue;
     u32 who = OTHER_ID, rights = 6; /* unusual entries count as open */
     if (ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE) {
-      who = identify(&ace->SidStart);
+      who = RtlEqualSid(&ace->SidStart, &owner_rights) ? a.owner : identify(&ace->SidStart);
       rights = (ace->Mask & (FILE_READ_DATA | GENERIC_READ | GENERIC_ALL) ? 4 : 0) |
                (ace->Mask & (WRITES | GENERIC_WRITE | GENERIC_ALL) ? 2 : 0);
     }
@@ -159,8 +160,10 @@ static int private_file(long fd) {
   if (regular_file(fd, &links) < 0)
     return 0;
   struct access a = access_of(fd);
-  return managed_group ? links == 1 && a.owner == ROOT_ID && !(a.mode & 037)
-                       : !(a.mode & 077);
+  if (!managed_group)
+    return !(a.mode & 077);
+  /* The hub's service writes its own device registry. */
+  return links == 1 && (a.owner == ROOT_ID || a.owner == SERVICE_ID) && !(a.mode & 037);
 }
 
 /* Byte 1 identifies the loaded settings file. Byte 0 marks readiness. */
