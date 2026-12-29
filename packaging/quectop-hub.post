@@ -8,11 +8,12 @@ esac
 
 # Only restart an existing managed installation on upgrade.
 [ -f /etc/quectop-hub-managed/options ] || exit 0
-[ ! -e /etc/systemd/system/quectop-hub.service ] || exit 0
+unit=quectop-hub.service
+[ ! -e "/etc/systemd/system/$unit" ] && [ ! -L "/etc/systemd/system/$unit" ] || exit 0
 case "$1" in
     configure)
-        if [ -n "${2:-}" ] && systemctl is-active --quiet quectop-hub.service; then
-            deb-systemd-invoke restart quectop-hub.service
+        if [ -n "${2:-}" ] && systemctl is-active --quiet "$unit"; then
+            deb-systemd-invoke restart "$unit"
         fi ;;
-    2) systemctl try-restart quectop-hub.service ;;
+    2) systemctl try-restart "$unit" ;;
 esac

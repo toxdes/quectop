@@ -8,10 +8,16 @@ from pathlib import Path
 VERSION = Path("VERSION").read_text().strip()
 
 
+def check_file(tree, path, expected, mode):
+    member = tree.getmember(path)
+    if not member.isfile() or (member.uid, member.gid, member.mode) != (0, 0, mode):
+        raise ValueError(f"wrong type, ownership or mode for {path}")
+    if tree.extractfile(member).read() != expected:
+        raise ValueError(f"wrong contents for {path}")
+
+
 def check(tree, binary, name):
-    executable = tree.getmember(f"./usr/bin/{name}")
-    if executable.mode & 0o777 != 0o755 or tree.extractfile(executable).read() != binary:
-        raise ValueError(f"wrong mode or contents for {name}")
+    check_file(tree, f"./usr/bin/{name}", binary, 0o755)
     for directory, source, suffix in [
         ("systemd/system", "system", "service"),
         ("systemd/user", "user", "service"),
@@ -19,14 +25,11 @@ def check(tree, binary, name):
         ("tmpfiles.d", "tmpfiles.d", "conf"),
     ]:
         filename = f"{name}.{suffix}"
-        member = tree.getmember(f"./usr/lib/{directory}/{filename}")
         expected = Path("packaging", source, filename).read_bytes()
-        if member.mode & 0o777 != 0o644 or tree.extractfile(member).read() != expected:
-            raise ValueError(f"wrong mode or contents for {member.name}")
+        check_file(tree, f"./usr/lib/{directory}/{filename}", expected, 0o644)
     if name == "quectop-hub":
-        notice = tree.extractfile("./usr/share/doc/quectop-hub/tabler-icons.LICENSE")
-        if notice.read() != Path("web/icons/LICENSE").read_bytes():
-            raise ValueError("incorrect Tabler license")
+        check_file(tree, "./usr/share/doc/quectop-hub/tabler-icons.LICENSE",
+                   Path("web/icons/LICENSE").read_bytes(), 0o644)
 
 
 def main():
@@ -39,10 +42,8 @@ def main():
             apk = f"dist/{name}-{VERSION}-r0.{cpu}.apk"
             with tarfile.open(apk, "r:gz", ignore_zeros=True) as archive:
                 init = Path("packaging/openrc", name).read_bytes()
-                for path, expected in [(f"usr/bin/{name}", binary), (f"etc/init.d/{name}", init)]:
-                    member = archive.getmember(path)
-                    if not member.isfile() or member.mode != 0o755 or archive.extractfile(member).read() != expected:
-                        raise ValueError(f"wrong mode or contents for {path} in {apk}")
+                check_file(archive, f"usr/bin/{name}", binary, 0o755)
+                check_file(archive, f"etc/init.d/{name}", init, 0o755)
             deb = f"dist/{name}_{VERSION}_{arch}.deb"
             payload = subprocess.check_output(["dpkg-deb", "--fsys-tarfile", deb])
             with tarfile.open(fileobj=BytesIO(payload)) as archive:

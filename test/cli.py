@@ -10,6 +10,7 @@ from pathlib import Path
 import select
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -79,7 +80,18 @@ def build(home, sanitize):
             flags += ["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
         harness = home / "main.c"
         harness.write_text(f'#include "{ROOT / source}"\n' + """
+#if HUB_CLI
+_Static_assert(MAX_HOSTS == 64 && MAX_PROBES == 64 && MAX_CLIENTS == 32, "hub capacity");
+_Static_assert(RING_MAX_BYTES == (256u << 20), "ring limit");
+_Static_assert(CLIENT_TIMEOUT_NS == 10000000000ULL, "HTTP deadline");
+#endif
 int main(int argc, char **argv, char **env) {
+#if HUB_CLI
+    struct probe peer = {.last_ns = 42, .timeout_ms = HELLO_TIMEOUT_MS};
+    if (probe_deadline(&peer) != 10000000042ULL) return 2;
+    peer.timeout_ms = transport_timeout_ms(30000);
+    if (probe_deadline(&peer) != 150000000042ULL) return 2;
+#endif
     long stack[1024];
     unsigned long n = 0;
     stack[n++] = argc;
@@ -124,6 +136,24 @@ def check_prompt(probe, env):
     finally:
         os.close(slave)
         os.close(master)
+
+
+def check_private(path, directory=False):
+    attrs = path.lstat()
+    assert attrs.st_uid == os.getuid(), path
+    assert attrs.st_mode == (stat.S_IFDIR | 0o700 if directory else stat.S_IFREG | 0o600), path
+    if not directory:
+        assert attrs.st_nlink == 1, path
+
+
+def check_headers(response):
+    assert response.getheader("Cache-Control") == "no-store"
+    assert response.getheader("X-Content-Type-Options") == "nosniff"
+    assert response.getheader("Referrer-Policy") == "no-referrer"
+    assert response.getheader("Connection") == "close"
+    assert response.getheader("Access-Control-Allow-Origin") is None
+    policy = response.getheader("Content-Security-Policy").split("; ")
+    assert "default-src 'self'" in policy and "frame-ancestors 'none'" in policy
 
 
 def exercise(home):
@@ -192,7 +222,16 @@ def exercise(home):
     key = run(hub, "admin", "enable").decode().strip()
     assert key.startswith("qtadmin_") and len(key) == 72
     run(hub, "admin", "enable", ok=False)
-    assert request("/").status == 200
+    hub_dir = home / ".config/quectop-hub-managed"
+    check_private(hub_dir, directory=True)
+    check_private(hub_dir / ".devices", directory=True)
+    for name in (".admin", ".lock", "options", ".devices/.keys"):
+        check_private(hub_dir / name)
+    assert (hub_dir / ".admin").read_text() == "P" + hashlib.blake2b(key.encode(), digest_size=32).hexdigest()
+    sign_in = request("/")
+    assert sign_in.status == 200 and b"Sign in" in sign_in.body
+    check_headers(sign_in)
+    assert "form-action 'none'" in sign_in.getheader("Content-Security-Policy")
     assert request("/style.css").status == 200
     assert request("/app.js").status == 401
     subprocess.run(["bun", "-e", "new Function(await Bun.stdin.text())"],
@@ -204,10 +243,14 @@ def exercise(home):
     headers["Sec-Fetch-Site"] = "same-origin"
     login = request("/login", "POST", **headers)
     assert login.status == 200
+    check_headers(login)
     cookie = login.getheader("Set-Cookie")
+    assert cookie.startswith("__Host-quectop=") and "Path=/" in cookie and "Domain=" not in cookie
     assert all(flag in cookie for flag in ("Secure", "HttpOnly", "SameSite=Strict", "Max-Age=34560000"))
     session = cookie.split(";")[0]
-    assert request("/index.html", Cookie=session).getheader("X-Quectop-Role") == "admin"
+    dashboard = request("/index.html", Cookie=session)
+    assert dashboard.status == 200 and dashboard.getheader("X-Quectop-Role") == "admin"
+    check_headers(dashboard)
     api = {"X-Quectop": "1", "Sec-Fetch-Site": "same-origin"}
     assert request("/admin/devices", **api).status == 403
     assert request("/admin/address", **api).status == 403
@@ -222,7 +265,11 @@ def exercise(home):
     assert request("/boards.bin", **api).body == b"\1" + snapshot[1:]
     add = {**api, "X-Device": "browser", "X-Endpoint": endpoint}
     assert request("/admin/add", "POST", **{**add, "X-Device": "../bad"}).status == 400
+    issued = int(time.time())
     credential = request("/admin/add", "POST", **add).body
+    registry = hub_dir / ".devices/.keys"
+    expiry = int(registry.read_bytes()[1:9], 16)
+    assert issued + 600 <= expiry <= int(time.time()) + 600
     assert credential.startswith(f"qt2_{endpoint}/browser/".encode())
     assert request("/admin/add", "POST", **add).status == 409
     assert request("/admin/devices", **api).body == b"!browser\n"
@@ -261,7 +308,6 @@ def exercise(home):
     config.mkdir(mode=0o700)
     (config / ".lock").touch(mode=0o600)
     expired = request("/admin/add", "POST", **add).body
-    registry = home / ".config/quectop-hub-managed/.devices/.keys"
     registry.write_bytes(b"!00000001" + registry.read_bytes()[9:])
     run(probe, "up", "--token", expired, ok=False)
     assert not keys.exists()
@@ -270,7 +316,7 @@ def exercise(home):
     run(hub, "set", "--probes", f"[::]:{port}")
     printed = subprocess.run([hub, "add", "six", "--advertise", "[::1]", "--user"], env=env,
                              capture_output=True, timeout=12)
-    assert printed.returncode == 0 and printed.stderr.endswith(b"--token "), printed
+    assert printed.returncode == 0 and printed.stderr.endswith(b"echo  | sudo quectop up --stdin"), printed
     assert printed.stdout.startswith(f"'qt2_[::1]:{port}/six/".encode()) and printed.stdout.endswith(b"'\n")
     assert b"Connected" in run(probe, "up", "--token", printed.stdout.strip(b"'\n"), "--interface", "lo")
     assert b"six  connected" in run(hub, "status")
@@ -289,6 +335,8 @@ def exercise(home):
     for invalid in ("x" * 129, key):
         assert request("/admin/viewer", "POST", **api, **{"X-Quectop-Key":invalid}).status == 400
     assert request("/admin/viewer", "POST", **api, **{"X-Quectop-Key":password}).status == 200
+    check_private(registry.parent / ".viewer")
+    check_private(registry.parent / "boards.v1.bin")
     assert password.encode() not in (registry.parent / ".viewer").read_bytes()
     assert request("/hosts.txt").status == 401
     viewer = viewer_login(password).getheader("Set-Cookie").split(";")[0]
@@ -304,6 +352,9 @@ def exercise(home):
     assert request("/hosts.txt", **read).status == 401
     assert request("/admin/viewer", **api).body == b"on"
     assert viewer_login(password).status == 401
+    # Guessed passwords wait. The admin key cannot be guessed and never does.
+    assert viewer_login(password).status == 429
+    assert request("/login", "POST", **headers).status == 200
     time.sleep(1.1)
     logout = request("/logout", "POST", Cookie=session, **headers)
     assert logout.status == 200 and "Max-Age=0" in logout.getheader("Set-Cookie")
@@ -386,7 +437,9 @@ def exercise(home):
     assert b"Connected" in run(probe, "up", "--stdin", "--interface", "lo", data=token)
     assert b"web1  connected" in run(hub, "status")
     assert token.split(b"/")[-1].strip() not in run(probe, "status")
-    assert keys.stat().st_mode & 0o777 == 0o600
+    check_private(config, directory=True)
+    for path in (keys, config / "options", config / ".lock", registry):
+        check_private(path)
     pid = (home / "quectop.pid").read_bytes()
     run(probe, "up")
     assert (home / "quectop.pid").read_bytes() == pid
@@ -435,6 +488,11 @@ def exercise(home):
     legacy.chmod(0o644)
     run(hub, "up", "--keys", legacy, ok=False)
     legacy.chmod(0o600)
+    valid = legacy.read_bytes()
+    for invalid in (b"web1 incomplete\n", b"web1 " + b"0" * 64 + b"\n", valid * 2):
+        legacy.write_bytes(invalid)
+        run(hub, "up", "--keys", legacy, "--probes", endpoint, "--http", "off", ok=False)
+    legacy.write_bytes(valid)
     alias = home / "alias"
     alias.symlink_to(old)
     run(hub, "up", "--keys", alias / "key", ok=False)

@@ -43,7 +43,7 @@ For standalone binaries, [download and verify the archives](docs/how-to/install.
 
 ## Quick start
 
-These steps use the packaged services. If you run them as root, omit `sudo`.
+Use `sudo` to write system settings and manage the packaged services. Omit it when logged in as root. On Linux, the service manager runs the probe as `quectop-probe` and the hub as `quectop-hub`. With [systemd user services](docs/how-to/run-at-boot.md#without-root), use `--user` and run both commands as your own account. Neither program runs as root.
 
 On the dashboard host, start the hub and enable sign-in.
 
@@ -60,10 +60,10 @@ sudo quectop-hub add web1
 
 When prompted, enter the address the probe can reach. The hub listens for authenticated probes on TCP port 7070.
 
-Run the printed command on `web1`. The token expires after 10 minutes.
+On `web1`, run the command below and paste only the `qt2_…` token at the hidden prompt. This keeps it out of shell history and process arguments. The token expires after 10 minutes.
 
 ```sh
-sudo quectop up --token qt2_…
+sudo quectop up
 ```
 
 Run `sudo quectop status` on the probe and check for `connected`. Both services now [start at boot](docs/how-to/run-at-boot.md).
@@ -90,6 +90,7 @@ Run `sudo quectop status` on the probe and check for `connected`. Both services 
 | [Reference](docs/reference/README.md) | Options, files, and protocol messages |
 | [Architecture](docs/architecture.md) | Design of quectop and the reasons for it |
 | [Changelog](CHANGELOG.md) | Changes by release |
+| [Security](SECURITY.md) | How to report a security problem |
 | [Publish a release](docs/how-to/publish-a-release.md) | Build, check, and publish packages |
 
 ## Limitations

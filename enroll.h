@@ -278,10 +278,13 @@ static void hub_enroll(struct store *st, struct settings *o, int first,
     /* Quote [IPv6] so shells do not expand the brackets. */
     u32 quote = !quiet && *endpoint == '[';
     if (!quiet)
-      note("Single-use token (10 minutes). Run on the probe:\nsudo quectop up --token ");
+      note("Single-use token (10 minutes). Run on the probe:\necho ");
     write_all(1, "'", quote);
-    write_all(1, credential, token.n - quote);
-    write_all(1, "'\n", 2 * quote);
+    write_all(1, credential, token.n - 1);
+    write_all(1, "'", quote);
+    if (!quiet)
+      note(" | sudo quectop up --stdin"); /* keeps the token out of argv */
+    write_all(1, "\n", 1);
     crypto_wipe(credential, sizeof(credential));
   }
 }

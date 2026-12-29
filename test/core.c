@@ -154,6 +154,13 @@ static void check_sampling(void) {
     collect_frequencies();
     if (!is_valid(frequency_index) || latest.value.small[frequency_index] != 1)
       fail("point frequency rounding");
+    if (frequency_bits < 16) { /* a boost past the advertised limit */
+      frequencies[0].fd = fixture_input(".frequency", "65535000\n");
+      memset(latest.valid, 0, (metrics + 7) / 8);
+      collect_frequencies();
+      if (is_valid(frequency_index))
+        fail("frequency wider than its field");
+    }
   }
   if (latency_pack(0) || latency_pack(1) != 1 || latency_pack(500) != 1 ||
       latency_pack(1000) != 21 || latency_pack(5000000) != 267 ||

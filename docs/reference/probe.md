@@ -12,7 +12,7 @@ quectop down [--user] [--quiet]
 quectop run [options]
 ```
 
-Run `quectop up --token TOKEN` with the single-use token from the hub. Plain `up` prompts without echo and also accepts legacy `qt1_` credentials. Use `--stdin` with a pipe or private file, or [import an existing key](../how-to/upgrade.md). Subsequent `up` commands reuse the saved device key. Use `set --hub HOST:PORT` to move the same identity to another address. `down` retains credentials and history. See [service management](../how-to/run-at-boot.md) for paths and privileges.
+Run `quectop up` with the single-use token from the hub. Other local users can read a `--token` argument in process listings. Plain `up` prompts without echo and also accepts legacy `qt1_` credentials. Use `--stdin` with a pipe or private file, or [import an existing key](../how-to/upgrade.md). Subsequent `up` commands reuse the saved device key. Use `set --hub HOST:PORT` to move the same identity to another address. `down` retains credentials and history. See [service management](../how-to/run-at-boot.md) for paths and privileges.
 
 `run` stays in the foreground. It can record locally without a hub. The table lists foreground defaults. Managed services require absolute data and live paths, a hub and a key. Their default system data directory is `/var/lib/quectop-managed`.
 
@@ -26,7 +26,7 @@ Run `quectop up --token TOKEN` with the single-use token from the hub. Plain `up
 | `--publish-ms N` | `30000` | 100–3600000 | Live snapshot period. Service queries and mount checks also run at this period. |
 | `--points N` | `1000` | 16–10000 | Windows per history range. |
 | `--disk-refresh-ms N` | `600000` | 1000–3600000 | Filesystem capacity refresh period. |
-| `--disk PATH` | all local filesystems | | Report capacity for this mount point only. |
+| `--disk PATH` | all local filesystems | | Report capacity for this mount point only. FUSE mounts such as sshfs are skipped, except `fuseblk`. |
 | `--thermal PATH` | a CPU sensor | | Temperature sensor file, in millidegrees Celsius. See [Temperature](#temperature). |
 | `--interface IF` | device-backed interfaces | | Track only interface `IF`. |
 | `--drive NAME` | internal whole disks | | Track I/O for block device `NAME` only, such as `sda` or `nvme0n1`. |

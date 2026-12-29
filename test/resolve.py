@@ -24,7 +24,8 @@ HOSTS = ('# comment\n' + '1.1.1.1 ' + 'x' * 4088 + ' 10.9.9.9 from-hosts\n'
          '::1 six-hosts\n'
          '127.0.0.1 last-line-no-newline')
 # Lookups start at the IPv6 nameserver. The second refuses (nothing listens).
-RESOLV = 'search example.test\nnameserver ::1\nnameserver 127.0.0.3\nnameserver 127.0.0.1\n'
+# The last line has no newline. The 7 lands where its address ends in the buffer.
+RESOLV = '#' * 20 + '7\nsearch example.test\nnameserver ::1\nnameserver 127.0.0.3\nnameserver 127.0.0.1'
 
 
 class Dns:
@@ -32,7 +33,7 @@ class Dns:
     and ::1. No records of the asked type is NODATA; silent for slow.test."""
 
     def __init__(self, names):
-        self.names, self.queries, self.over_ipv6 = names, [], 0
+        self.names, self.queries, self.families = names, [], set()
         for family, host in ((socket.AF_INET, '127.0.0.1'), (socket.AF_INET6, '::1')):
             sock = socket.socket(family, socket.SOCK_DGRAM)
             sock.bind((host, 53))
@@ -41,7 +42,7 @@ class Dns:
     def serve(self, sock):
         while True:
             query, peer = sock.recvfrom(512)
-            self.over_ipv6 += sock.family == socket.AF_INET6
+            self.families.add(sock.family)
             end = 12
             while query[end]:
                 end += query[end] + 1
@@ -132,7 +133,7 @@ def inside(probe_command, hub_command):
         for target in ('[::1]', 'six-hosts', 'six.example.test', 'dual.example.test'):
             stop(run_probe(probe_command, root, hub6, f'{target}:{hub6.probes}')[0], hub6)
         assert dns.queries.count('dual.example.test') == 2, dns.queries
-        assert dns.over_ipv6, 'no lookup used the IPv6 nameserver'
+        assert socket.AF_INET6 in dns.families, 'no lookup used the IPv6 nameserver'
         hub6.stop()
 
         # Failed and unanswered lookups retry with backoff and never stall sampling.
@@ -147,6 +148,7 @@ def inside(probe_command, hub_command):
                 assert not [r for r in hub.hosts() if r[1] == '1']
             finally:
                 stop(probe, hub)
+        assert socket.AF_INET in dns.families, 'retries never reached the last nameserver'
         hub.stop()
 
 

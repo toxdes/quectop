@@ -109,7 +109,7 @@ Sign in with the admin key and open **Settings**. Under **Viewer access**, selec
 | Password | Admins and anyone with the viewer password. |
 | Open | Anyone who can reach the hub. Select **Sign in** for admin access. |
 
-Saving an empty password opens public access. The dashboard trims spaces at both ends and warns if the password has fewer than 12 characters. Use up to 128 printable ASCII characters. The prefix `qtadmin_` is reserved.
+Saving an empty password opens public access. A malicious website opened by someone who can reach an Open hub can then read the monitoring data, even on a private network. Set a password to prevent this. The dashboard trims spaces at both ends and warns if the password has fewer than 12 characters. Use up to 128 printable ASCII characters. The prefix `qtadmin_` is reserved.
 
 Session cookies last up to 400 days and survive hub restarts. **Sign out** clears the cookie in this browser. Changing the password or turning off viewer access signs out all viewers.
 
@@ -161,7 +161,7 @@ Connection: close
 | HTTP connections at once | 32 |
 | Time from connect to the first decrypted frame | 10 s |
 | Time without a frame before a connected device is marked offline | 3 × the device's `--publish-ms` + 60 s |
-| History ring file | 256 MiB |
+| History ring file | 256 MiB, up to 1.75 GiB for the seven files of one device |
 
 A new stream for a host replaces that host's previous stream.
 

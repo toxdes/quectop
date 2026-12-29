@@ -11,7 +11,7 @@ The dashboard reads these files, in order:
 3. The history file of the selected range, for each device with a chart in the view, when its live snapshot reports a new committed window.
 4. `h/ID/disks.v2.bin`, for each device with a Disks tile in the view, when its live snapshot reports a new capacity snapshot.
 
-Every request uses `cache: 'no-cache'` and times out after 10 s. The dashboard decodes only schema v2. Any other version shows an error.
+Each of these polling requests uses `cache: 'no-cache'` and times out after 10 s. The dashboard decodes only schema v2. Any other version shows an error.
 
 ## Views
 
