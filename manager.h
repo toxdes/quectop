@@ -22,6 +22,8 @@ static int present(const char *path, long flags) {
 
 #ifdef __APPLE__
 #include "darwin/launchd.h"
+#elif defined(_WIN32)
+#include "windows/service.h"
 #else
 /* Only fixed executable paths, verbs and unit names reach execve. */
 #ifndef SYSTEMCTL

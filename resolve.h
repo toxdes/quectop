@@ -1,7 +1,11 @@
 /* Hub name lookup, the libc way minus plugins: /etc/hosts, then one A or
  * AAAA query over UDP to a nameserver from /etc/resolv.conf. No search
  * domains. The caller picks the family through the endpoint. */
+#ifdef _WIN32
+#define HOSTS_FILE "\\\\?\\GLOBALROOT\\SystemRoot\\System32\\drivers\\etc\\hosts"
+#else
 #define HOSTS_FILE "/etc/hosts"
+#endif
 #define HOST_NAME_TEXT 254 /* 253 + NUL */
 #define NAMESERVERS 3      /* resolv.conf's MAXNS */
 #define DNS_PORT 0x3500    /* 53, network byte order */
@@ -123,6 +127,18 @@ static int hosts_lookup(const char *name, u32 bytes, struct endpoint *e) {
 static void nameserver(u32 index, struct endpoint *e) {
   struct endpoint servers[NAMESERVERS];
   u32 count = 0;
+#ifdef _WIN32
+  ULONG room = sizeof(input);
+  FIXED_INFO *info = (FIXED_INFO *)input;
+  if (!GetNetworkParams(info, &room))
+    for (const IP_ADDR_STRING *s = &info->DnsServerList; s && count < NAMESERVERS;
+         s = s->Next) {
+      memset(servers + count, 0, sizeof(*servers));
+      servers[count].family = 2;
+      count += (u32)ipv4_word(s->IpAddress.String, (u32)length(s->IpAddress.String),
+                              servers[count].address);
+    }
+#else
   struct lines r = open_lines("/etc/resolv.conf");
   const char *line, *w;
   u32 n;
@@ -139,6 +155,7 @@ static void nameserver(u32 index, struct endpoint *e) {
     }
   }
   close_lines(&r);
+#endif
   if (!count) {
     memset(servers, 0, sizeof(*servers));
     servers->family = 2;

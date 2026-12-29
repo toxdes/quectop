@@ -18,6 +18,10 @@ static int next_line(struct lines *r, const char **line, u32 *bytes) {
       }
       *line = input + start;
       *bytes = i - start;
+#ifdef _WIN32
+      if (*bytes && input[i - 1] == '\r')
+        --*bytes;
+#endif
       return 1;
     }
     u32 left = r->end - r->at;

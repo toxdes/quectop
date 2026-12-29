@@ -228,15 +228,22 @@ static void read_host_name(void) {
   if (gethostname(input, sizeof(input)) < 0)
     return;
   const char *node = input;
+#elif defined(_WIN32)
+  WCHAR node[256];
+  DWORD units = 256;
+  if (GetComputerNameExW(ComputerNamePhysicalDnsHostname, node, &units))
+    host_name_bytes = (u8)to_utf8(host_name, sizeof(host_name), node, units);
 #else
   /* Linux utsname: nodename is the second 65-byte field. */
   if (call4(N_uname, (long)input, 0, 0, 0) < 0)
     return;
   const char *node = input + 65;
 #endif
+#ifndef _WIN32
   while (host_name_bytes < sizeof(host_name) && node[host_name_bytes])
     ++host_name_bytes;
   memcpy(host_name, node, host_name_bytes);
+#endif
 }
 static void open_history(void) {
   for (int i = 0; i < TIERS; ++i) {

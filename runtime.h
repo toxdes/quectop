@@ -75,10 +75,14 @@ static void check_mapping(long result, const char *s) {
 #define check_mapping check
 #endif
 /* Zeroed memory, or 0. */
+#ifdef _WIN32
+#define map_bytes map_memory
+#else
 static long map_bytes(unsigned long bytes) {
   long mapped = map_memory(bytes);
   return (unsigned long)mapped >= (unsigned long)-4095 ? 0 : mapped;
 }
+#endif
 static long temporary_output_mode(long directory, const char *name, long mode) {
   /* Recreate leftovers instead of truncating hardlinks or opening FIFOs. */
   long result = remove_file(directory, name);

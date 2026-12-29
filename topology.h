@@ -57,7 +57,7 @@ static void initialize_topology(void) {
 #endif
   id_bits = bits_needed(core_count - 1);
   frequency_bits = 1;
-#if defined(__arm64__)
+#if defined(__arm64__) || defined(_WIN32)
   discover_frequencies();
 #endif
 #else
@@ -139,9 +139,15 @@ static void initialize_topology(void) {
   /* Allocate: lay out once to size the arena, map it, lay out again. */
   memory_layout();
   unsigned long size = arena_used;
+#ifdef _WIN32
+  arena_base = map_memory(size);
+  if (!arena_base)
+    fail("cannot allocate CPU working storage");
+#else
   long mapped = map_memory((long)size);
   check_mapping(mapped, "cannot allocate CPU working storage");
   arena_base = (u8 *)mapped;
+#endif
   arena_used = 0;
   memory_layout();
   /* Populate: fill the arena; fail if devices changed since measuring. */
@@ -153,6 +159,9 @@ static void initialize_topology(void) {
     put(id_wire, &position, i, id_bits);
     put(id_wire, &position, 1, 1);
   }
+#ifdef _WIN32
+  read_nominal_clocks();
+#endif
   if (discover_networks(1) != name_bytes || discover_drives(1) != drive_bytes)
     fail("device topology changed during startup");
 #else

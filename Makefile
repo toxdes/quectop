@@ -9,6 +9,8 @@ TRIPLE := $(shell $(CC) -dumpmachine)
 COMPILER_ARCH := $(firstword $(subst -, ,$(TRIPLE)))
 ifneq (,$(findstring -apple-,$(TRIPLE)))
 TARGET ?= darwin-$(patsubst x86_64,amd64,$(patsubst aarch64,arm64,$(COMPILER_ARCH)))
+else ifneq (,$(findstring -mingw32,$(TRIPLE)))
+TARGET ?= windows-$(patsubst x86_64,amd64,$(COMPILER_ARCH))
 else
 TARGET ?= linux-$(if $(filter arm armv% thumb%,$(COMPILER_ARCH)),armv6,$(patsubst x86_64,amd64,$(patsubst aarch64,arm64,$(COMPILER_ARCH))))
 endif
@@ -20,6 +22,16 @@ LDFLAGS = -Wl,-dead_strip,-x,-adhoc_codesign
 PROBE_LIBS = -framework IOKit -framework CoreFoundation
 PLATFORM_HEADERS = $(wildcard darwin/*.h)
 ARCHIVE = quectop_$(VERSION)_$(TARGET).tar.gz
+else ifneq (,$(filter windows-%,$(TARGET)))
+EXE = .exe
+# Only Linux calls some shared helpers.
+# Without -fdata-sections, which makes ld store zeroed buffers in the file.
+CFLAGS := -Oz -Wno-unused-function $(filter-out -Os -fpie -fdata-sections,$(CFLAGS))
+LDFLAGS = -nostdlib -nostartfiles -Wl,-e,entry,--gc-sections,-s,--dynamicbase,--high-entropy-va,--nxcompat,--no-insert-timestamp,--subsystem,console,--major-os-version=10,--minor-os-version=0,--major-subsystem-version=10,--minor-subsystem-version=0
+PROBE_LIBS = -lntdll -lkernel32 -lws2_32 -liphlpapi -lbcryptprimitives -lgcc
+HUB_LIBS = $(PROBE_LIBS)
+PLATFORM_HEADERS = $(wildcard windows/*.h)
+ARCHIVE = quectop_$(VERSION)_$(TARGET).zip
 else
 ARCHIVE = quectop-$(TARGET).tar.gz
 STARTUP = boot.c arm.c start.S
@@ -38,7 +50,7 @@ HUB_SOURCES = hub/main.c hub/assets.S $(STARTUP) $(CRYPTO_SOURCES)
 HUB_CFLAGS = $(CFLAGS) -Wno-unused-function
 
 .PHONY: all clean release release-binaries release-packages
-all: quectop quectop-hub
+all: quectop$(EXE) quectop-hub$(EXE)
 
 .build/assets.h: Makefile scripts/assets.py $(wildcard web/*) $(wildcard web/icons/*)
 	mkdir -p .build
@@ -46,23 +58,28 @@ all: quectop quectop-hub
 	$(BUN) build web/style.css --minify --outfile .build/style.css
 	$(PYTHON) scripts/assets.py prepare .build
 
-quectop: Makefile VERSION main.c $(wildcard *.h) $(PLATFORM_HEADERS) $(STARTUP) $(CRYPTO_SOURCES) $(wildcard vendor/monocypher/*.h)
+quectop$(EXE): Makefile VERSION main.c $(wildcard *.h) $(PLATFORM_HEADERS) $(STARTUP) $(CRYPTO_SOURCES) $(wildcard vendor/monocypher/*.h)
 	$(CC) $(VERSION_CPPFLAGS) $(CFLAGS) $(ARCHFLAGS) main.c $(STARTUP) $(CRYPTO_SOURCES) $(LDFLAGS) $(ARCHLDFLAGS) $(PROBE_LIBS) -o $@
 
-quectop-hub: VERSION $(HUB_SOURCES) $(wildcard hub/*.h) $(wildcard *.h) $(PLATFORM_HEADERS) $(wildcard vendor/monocypher/*.h) .build/assets.h
-	$(CC) $(VERSION_CPPFLAGS) $(HUB_CFLAGS) $(ARCHFLAGS) $(HUB_SOURCES) $(LDFLAGS) $(ARCHLDFLAGS) -o $@
+quectop-hub$(EXE): VERSION $(HUB_SOURCES) $(wildcard hub/*.h) $(wildcard *.h) $(PLATFORM_HEADERS) $(wildcard vendor/monocypher/*.h) .build/assets.h
+	$(CC) $(VERSION_CPPFLAGS) $(HUB_CFLAGS) $(ARCHFLAGS) $(HUB_SOURCES) $(LDFLAGS) $(ARCHLDFLAGS) $(HUB_LIBS) -o $@
 
 clean:
-	rm -f quectop quectop-hub
+	rm -f quectop quectop-hub quectop.exe quectop-hub.exe
 	rm -rf .build
 
-release: quectop quectop-hub
+release: quectop$(EXE) quectop-hub$(EXE)
 	mkdir -p dist/quectop-$(TARGET)
-	for binary in quectop quectop-hub; do \
+	for binary in quectop$(EXE) quectop-hub$(EXE); do \
 	  cp $$binary dist/quectop-$(TARGET)/.$$binary.new && \
 	  mv -f dist/quectop-$(TARGET)/.$$binary.new dist/quectop-$(TARGET)/$$binary || exit 1; \
 	done
+ifeq ($(EXE),.exe)
+	rm -f dist/$(ARCHIVE)
+	cd dist && $(PYTHON) -m zipfile -c $(ARCHIVE) quectop-$(TARGET)/
+else
 	tar -czf dist/$(ARCHIVE) -C dist quectop-$(TARGET)/quectop quectop-$(TARGET)/quectop-hub
+endif
 
 release-binaries:
 	docker buildx build --target downloads --platform linux/amd64,linux/arm64 \

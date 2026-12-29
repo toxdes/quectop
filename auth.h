@@ -7,6 +7,8 @@ static u32 managed_group;
 
 #ifdef __APPLE__
 #include "darwin/auth.h"
+#elif defined(_WIN32)
+#include "windows/auth.h"
 #else
 static int regular_file(long fd, u32 *links) {
   u8 info[256]; /* struct statx */

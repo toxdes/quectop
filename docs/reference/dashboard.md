@@ -83,7 +83,7 @@ On a board, the status line counts offline and stale devices and devices that fa
 | Pressure | CPU, memory, and I/O stall share (PSI `some`) |
 | Memory | RAM or swap used. The panel's button switches between them. |
 | Swap activity | Pages swapped in and out, in bytes per second |
-| Frequency | Each Linux CPU frequency policy or Apple Silicon core, in GHz |
+| Frequency | Each Linux CPU frequency policy, Apple Silicon core, or Windows CPU, in GHz |
 | Temperature | °C |
 | Network | Receive and transmit rate of the selected interface |
 | Disk I/O | Read and write rate of one disk. **next disk** shows the next one. |
@@ -118,7 +118,7 @@ A missing window is a gap, not zero.
 
 A frequency series from `stats/time_in_state` or `scaling_cur_freq` is labeled as driver-reported. Neither frequency nor temperature alone proves throttling.
 
-On Apple Silicon, the chart averages only the time each core was active. An idle core has no reading for that sample.
+On Apple Silicon and Windows, the chart averages only the time each core was active. An idle core has no reading for that sample.
 
 ### Bars mode
 

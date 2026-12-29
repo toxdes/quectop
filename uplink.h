@@ -421,6 +421,7 @@ static void check_uplink_layout(void) {
     fail("--hub outside loopback needs a nonzero device key (--key-file)");
 }
 
+#ifndef _WIN32
 /* Handle shutdown only between samples, with the history buffer stable. */
 static int shutdown_fd = -1;
 static int monitor_wait(struct poll_entry *socket, u64 deadline) {
@@ -436,6 +437,20 @@ static int monitor_wait(struct poll_entry *socket, u64 deadline) {
     socket->revents = events[1].revents;
   return n;
 }
+#else
+/* Held except while waiting, so a stop never flushes half a sample. */
+static SRWLOCK busy = SRWLOCK_INIT;
+static int monitor_wait(struct poll_entry *socket, u64 deadline) {
+  int n = 0;
+  ReleaseSRWLockExclusive(&busy);
+  if (socket)
+    n = wait_events(socket, 1, deadline);
+  else
+    sleep_until(deadline);
+  AcquireSRWLockExclusive(&busy);
+  return n;
+}
+#endif
 
 /* Sleeps until the next sample, streaming to the hub meanwhile. */
 static void wait_for_sample(u64 deadline) {

@@ -1,4 +1,4 @@
-"""The service commands as a user runs them."""
+"""The service commands as a user runs them, shared by the macOS and Windows tests."""
 
 import http.client
 from pathlib import Path

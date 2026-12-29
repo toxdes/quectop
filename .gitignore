@@ -1,5 +1,7 @@
 /quectop
 /quectop-hub
+/quectop.exe
+/quectop-hub.exe
 *.bin
 /public/
 /dist/

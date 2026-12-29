@@ -66,8 +66,12 @@ static int loopback(struct endpoint *e) {
 }
 #ifdef __APPLE__
 #include "darwin/net.h"
+#elif defined(_WIN32)
+#include "windows/net.h"
 #endif
+#ifndef _WIN32
 #define start_sockets() ((void)0)
+#endif
 
 /* Parses "a.b.c.d" and advances *s past it. */
 static int parse_ipv4(const char **s, u8 *address) {
@@ -90,6 +94,8 @@ static int wait_events(struct poll_entry *entries, u32 count, u64 deadline) {
   u64 now = clock_ns(1), left = deadline > now ? deadline - now : 0;
 #ifdef __APPLE__
   return poll(entries, count, (int)((left + 999999) / 1000000));
+#elif defined(_WIN32)
+  return WSAPoll((WSAPOLLFD *)entries, count, (int)((left + 999999) / 1000000));
 #else
   struct timespec timeout = {left / 1000000000ULL, left % 1000000000ULL};
   long result = call6(N_ppoll, (long)entries, count, (long)&timeout, 0, 8, 0);

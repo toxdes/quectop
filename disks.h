@@ -19,6 +19,8 @@ static u32 disk_refresh_ms = 600000;
 
 #ifdef __APPLE__
 #include "darwin/disks.h"
+#elif defined(_WIN32)
+#include "windows/disks.h"
 #else
 static char *field_token(char **line) {
   char *p = *line;

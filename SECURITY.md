@@ -6,4 +6,4 @@ Email [hi@toxdes.com](mailto:hi@toxdes.com). Include the quectop version, operat
 
 ## Supported versions
 
-Only the latest release gets security fixes. The macOS builds are experimental and have had less review than Linux.
+Only the latest release gets security fixes. The macOS and Windows builds are experimental and have had less review than Linux.

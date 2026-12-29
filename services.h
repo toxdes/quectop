@@ -58,6 +58,8 @@ static struct service_cpu *service_cpu;
 
 #ifdef __APPLE__
 #include "darwin/services.h"
+#elif defined(_WIN32)
+#include "windows/services.h"
 #else
 static int service_exists(long directory, const char *name) {
   if (clock_ns(1) >= service_deadline)
@@ -462,6 +464,9 @@ static u32 encode_services(u8 *dest) {
 #ifdef __APPLE__
     if (clock_ns(1) < service_deadline)
       observe_launchd(name, &row);
+#elif defined(_WIN32)
+    if (clock_ns(1) < service_deadline)
+      observe_windows_service(name, &row);
 #else
     row.flags = service_backend == SERVICE_OPENRC ? SERVICE_IS_OPENRC : 0;
     if (clock_ns(1) < service_deadline) {
@@ -484,6 +489,9 @@ static u32 encode_services(u8 *dest) {
     c->at_us = row.cpu_valid ? now : 0;
     at += encode_service(dest + at, name, &row, has_cpu, cpu);
   }
+#ifdef _WIN32
+  release_processes();
+#endif
   service_first = (service_first + 1) % service_count;
   return at;
 }

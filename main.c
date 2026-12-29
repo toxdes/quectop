@@ -49,6 +49,8 @@ void entry(long *stack) {
       page_bytes = (u64)p[1];
   cli(stack);
 }
+#elif defined(_WIN32)
+#include "windows/start.h"
 #else
 int main(int argc, char **argv, char **env) { cli(argc, argv, env); }
 #endif

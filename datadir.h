@@ -7,6 +7,10 @@ static void make_directories(char *path, const char *what) {
     *p = 0;
     long result = make_directory(AT_CWD, path);
     *p = saved;
+#ifdef _WIN32 /* drive roots refuse creation */
+    if (saved)
+      continue;
+#endif
     if (result < 0 && result != -17) /* EEXIST is checked by the caller. */
       fail(what);
     if (!saved)

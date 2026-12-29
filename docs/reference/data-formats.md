@@ -138,7 +138,7 @@ The payload holds these fields, in order:
 
 ### Service entries
 
-macOS uses `user/LABEL` or `system/LABEL` as the name. Linux service names cannot contain a slash. On macOS, RSS and CPU use cover the main process and its descendants, and uptime is always the age of the main process. Cgroup memory and the other detail fields are absent.
+macOS uses `user/LABEL` or `system/LABEL` as the name. Linux service names cannot contain a slash. On macOS and Windows, RSS and CPU use cover the main process and its descendants, and uptime is always the age of the main process. Windows also reports USS. Cgroup memory and the other detail fields are absent.
 
 | Field | Encoding |
 | --- | --- |

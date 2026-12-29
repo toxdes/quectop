@@ -26,6 +26,8 @@ struct attrs {
 static long subdir(long dir, const char *name, int create);
 #ifdef __APPLE__
 #include "darwin/admin.h"
+#elif defined(_WIN32)
+#include "windows/admin.h"
 #else
 #include "linux_admin.h"
 #endif

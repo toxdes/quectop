@@ -6,6 +6,8 @@
 #define asset_app_end _asset_app_end
 #define asset_index _asset_index
 #define asset_index_end _asset_index_end
+#elif defined(_WIN32)
+.section .rdata,"dr"
 #else
 .section .rodata
 #endif

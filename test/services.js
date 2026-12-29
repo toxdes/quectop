@@ -24,6 +24,12 @@ function corrupt(offset,value){
   assert(failed,'reject malformed memory extension');
 }
 corrupt(maskAt,128);
-corrupt(maskAt,4);
+corrupt(maskAt,8);
 corrupt(entryAt+1,128);
+/* Windows reports RSS and USS without PSS: 300 KiB as a varint, 200.0 KiB packed. */
+const windows=Buffer.concat([bytes.subarray(0,entryAt),Buffer.from([1,34,119,5,0xac,2,0x84,0x3e,0]),Buffer.alloc(4)]);
+let sum=2166136261;for(const byte of windows.subarray(0,-4))sum=Math.imul(sum^byte,16777619)>>>0;
+windows.writeUInt32LE(sum,windows.length-4);
+const [service]=decode(array(windows)).services;
+assert(service.name==='w'&&service.rss===300*1024&&service.uss===200*1024&&service.pss===null,'private memory without PSS');
 console.log('service wire: CPU, totals, components, backend flags and malformed extensions passed');

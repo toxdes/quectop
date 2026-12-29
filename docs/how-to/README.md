@@ -7,6 +7,7 @@ Each guide solves one task.
 | [Install quectop](install.md) | Install the probe or hub from a package or archive. |
 | [Build from source](build-from-source.md) | Build for this machine, or cross-compile for ARM. |
 | [Build and test on macOS](macos.md) | Try the experimental macOS probe and hub. |
+| [Build and test on Windows](windows.md) | Try the experimental Windows probe and hub. |
 | [Monitor another machine](monitor-another-machine.md) | Connect a device to a hub with its own key. |
 | [Serve the dashboard with nginx](serve-dashboard-with-nginx.md) | Put the dashboard behind HTTPS and a password. |
 | [Run quectop at boot](run-at-boot.md) | Start the probe and the hub with systemd or OpenRC. |

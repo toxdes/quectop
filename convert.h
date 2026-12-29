@@ -309,12 +309,19 @@ static const u8 *map_file(long dir, const char *name, u64 minimum, u64 *size) {
   if (fd < 0)
     return 0;
   i64 bytes = regular_file(fd, 0) < 0 ? -1 : seek_file(fd, 0, 2);
+#ifdef _WIN32
+  void *mapped = bytes > 0 && (u64)bytes >= minimum ? map_input(fd, bytes) : 0;
+  close_file(fd);
+  if (!mapped)
+    return 0;
+#else
   long mapped = bytes > 0 && (u64)bytes >= minimum
                     ? map_input(fd, bytes)
                     : -1;
   close_file(fd);
   if ((unsigned long)mapped >= (unsigned long)-4095)
     return 0;
+#endif
   *size = (u64)bytes;
   return (const u8 *)mapped;
 }

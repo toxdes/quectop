@@ -2,6 +2,10 @@
 enum counter_state { COUNTER_BASELINE = 1, COUNTER_SEEN = 2 };
 #ifdef __APPLE__
 struct cpu_counters { u32 ticks[4]; };
+#elif defined(_WIN32)
+struct cpu_counters {
+  u64 idle, kernel, user;
+};
 #else
 struct cpu_counters {
   u64 total, idle, iowait, steal;
@@ -10,6 +14,9 @@ _Static_assert(sizeof(struct cpu_counters) == 4 * sizeof(u64),
                "CPU baseline storage size");
 #endif
 struct net_state {
+#ifdef _WIN32
+  u64 luid;
+#endif
   u64 previous[2];
   char name[16];
   u8 state;
@@ -50,6 +57,11 @@ static u64 last_mono, memory_kib, swap_kib;
 static u64 network_rate(u64 current, u64 old, u64 elapsed_ms);
 static void record_drive(u32 i, const u64 current[5], u64 elapsed);
 #include "darwin/sampling.h"
+#elif defined(_WIN32)
+static u64 last_mono, memory_kib, swap_kib;
+static u64 network_rate(u64 current, u64 old, u64 elapsed_ms);
+static void record_drive(u32 i, const u64 current[5], u64 elapsed);
+#include "windows/sampling.h"
 #else
 static u64 previous_cpu[8], previous_pressure[3], last_mono, memory_kib,
     swap_kib, previous_oom, previous_swapped, page_bytes = 4096;
@@ -622,12 +634,16 @@ static void collect(void) {
   collect_pressure(mono > last_mono && last_mono ? (mono - last_mono) / 1000 : 0);
 #endif
   refresh_disks(mono);
+#ifndef _WIN32
   collect_temperature();
+#endif
 #if !defined(__APPLE__) || defined(__arm64__)
   collect_frequencies();
 #endif
   collect_networks(elapsed);
   collect_drives(elapsed);
+#ifndef _WIN32
   collect_vmstat(elapsed);
+#endif
   last_mono = mono;
 }

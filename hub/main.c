@@ -90,11 +90,18 @@ static long listen_on(const char *spec, const char *what, struct endpoint *at) {
 
 #ifdef __APPLE__
 #define STATE_TEXT "/Library/Application Support/quectop-hub-managed/site"
+#elif defined(_WIN32)
+#define STATE_TEXT "%ProgramData%\\quectop-hub-managed\\site"
 #else
 #define STATE_TEXT "/var/lib/quectop-hub-managed/site"
 #endif
+#ifdef _WIN32
+#define HUB_KEYS_TEXT "%LOCALAPPDATA%\\quectop-hub\\keys"
+#define HUB_DATA_TEXT "%LOCALAPPDATA%\\quectop-hub\\data"
+#else
 #define HUB_KEYS_TEXT "$HOME/.config/quectop-hub/keys"
 #define HUB_DATA_TEXT "$HOME/.local/state/quectop-hub"
+#endif
 static void help(void) {
   static const char s[] =
       "quectop-hub " QUECTOP_VERSION ": receives data from quectop probes\n"
@@ -130,6 +137,8 @@ static void help(void) {
 #include "devices.h"
 #ifdef __linux__
 void entry(long *stack) { cli(stack); }
+#elif defined(_WIN32)
+#include "../windows/start.h"
 #else
 int main(int argc, char **argv, char **env) { cli(argc, argv, env); }
 #endif
@@ -185,6 +194,10 @@ static void run_monitor(const struct settings *o, char **env) {
     u32 count = 2, scan_index = MAX_PROBES;
     entries[0] = (struct poll_entry){(int)probe_listener, POLLIN, 0};
     entries[1] = (struct poll_entry){(int)http_listener, POLLIN, 0}; /* -1: ignored */
+#ifdef _WIN32 /* WSAPoll reports -1 as ready */
+    if (http_listener < 0)
+      entries[1].fd = probe_listener;
+#endif
     for (u32 i = 0; i < MAX_PROBES; ++i) {
       struct probe *a = &probes[i];
       if (a->fd < 0)
