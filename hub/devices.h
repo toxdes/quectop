@@ -16,9 +16,9 @@ static int persist_private(const char *name, const void *bytes, u32 size) {
   long fd = temporary_output_mode(registry_dir, ".pending", 0600);
   if (fd < 0)
     return 0;
-  int ok = try_write_all(fd, bytes, size) && call4(A_fsync, fd, 0, 0, 0) == 0;
+  int ok = try_write_all(fd, bytes, size) && sync_file(fd) == 0;
   return publish_output(registry_dir, ".pending", name, fd, ok) &&
-         call4(A_fsync, registry_dir, 0, 0, 0) == 0;
+         sync_directory(registry_dir) == 0;
 }
 static const char *device_request(struct client *c, struct registry *r,
                                   char *result) {
@@ -93,7 +93,7 @@ static const char *device_request(struct client *c, struct registry *r,
       (host_count == MAX_HOSTS && !find_host(name, bytes)))
     return "507 Insufficient Storage";
   u8 key[32];
-  if (call4(N_getrandom, (long)key, 32, 0, 0) != 32)
+  if (random_bytes(key, 32) != 32)
     return "503 Service Unavailable";
   char *p = r->data + r->n;
   if (r->n && p[-1] != '\n')
@@ -118,14 +118,14 @@ static const char *device_request(struct client *c, struct registry *r,
   return 0;
 }
 static void devices_api(struct client *c) {
-  if (call4(N_flock, registry_dir, 6, 0, 0) < 0) {
+  if (lock_file(registry_dir, 1) < 0) {
     respond(c, "423 Locked", 0, 0, 1);
     return;
   }
   struct registry r = {0};
   char result[REGISTRY_LIMIT * (HOST_ID_MAX + 2) + 1] = {0};
   const char *error = device_request(c, &r, result);
-  call4(N_flock, registry_dir, 8, 0, 0);
+  unlock_file(registry_dir);
   crypto_wipe(&r, sizeof(r));
   if (error)
     respond(c, error, 0, 0, 1);
@@ -183,11 +183,11 @@ static int commit_claim(struct greeting *g, const u8 *key, struct registry *r) {
   return 0;
 }
 static int claim_device(struct greeting *g, const u8 *key) {
-  if (call4(N_flock, registry_dir, 6, 0, 0) < 0)
+  if (lock_file(registry_dir, 1) < 0)
     return 0;
   struct registry r = {0};
   int ok = commit_claim(g, key, &r);
   crypto_wipe(&r, sizeof(r));
-  call4(N_flock, registry_dir, 8, 0, 0);
+  unlock_file(registry_dir);
   return ok;
 }

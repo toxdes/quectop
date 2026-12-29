@@ -75,7 +75,7 @@ The data directory is the web root.
 | Path | Contents |
 | --- | --- |
 | `index.html`, `style.css`, `app.js` | The dashboard. The hub installs them at startup when their revision changes. |
-| `hosts.txt` | One line for each host: `ID`, a tab, `1` or `0` for connected, a tab, and the host name. |
+| `hosts.txt` | One line for each host: `ID`, a tab, `1` or `0` for connected, a tab, the host name, a tab, and the decimal [metric mask](#metric-mask). |
 | `h/ID/` | One host's replica: `1h.v2.bin`, `1d.v2.bin`, `7d.v2.bin`, `30d.v2.bin`, `90d.v2.bin`, `180d.v2.bin`, `365d.v2.bin`, `live.v2.bin`, and `disks.v2.bin`. |
 | `.*` | Temporary files and the asset revision marker. Do not serve them. |
 
@@ -85,6 +85,10 @@ The data directory is the web root.
 - It writes history buckets in place, and the dashboard checks each bucket's checksum.
 - At startup, `hosts.txt` lists hosts from earlier runs as offline until their probes connect again.
 - At startup, the hub converts each replica's version 1 files. See [Convert version 1 history](data-formats.md#convert-version-1-history).
+
+### Metric mask
+
+The hub derives the mask from validated snapshots, so the dashboard shows only what each device reports. From bit 0 to 15, the flags are iowait, CPU pressure, memory pressure, I/O pressure, live data, swap, temperature, frequency, network, services, disk capacity, steal, OOM kills, disk I/O, swap activity, and disk busy share. The hub remembers sensor readings across gaps and relearns them after a reconnect. It accepts older indexes without the mask.
 
 ### Asset revision
 

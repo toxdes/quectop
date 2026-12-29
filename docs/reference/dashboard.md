@@ -6,7 +6,7 @@ The dashboard is `index.html`, `style.css`, and `app.js` in the hub's data direc
 
 The dashboard reads these files, in order:
 
-1. `hosts.txt`, on every poll, to list the hosts and their connection state.
+1. `hosts.txt`, on every poll, to list the hosts, their connection state, and their available metrics.
 2. `h/ID/live.v2.bin` of each device in the current view, every 15 s while the tab is visible. Polling stops while the tab is hidden.
 3. The history file of the selected range, for each device with a chart in the view, when its live snapshot reports a new committed window.
 4. `h/ID/disks.v2.bin`, for each device with a Disks tile in the view, when its live snapshot reports a new capacity snapshot.
@@ -19,10 +19,14 @@ The view picker in the header lists each device and each saved board.
 
 | View | Shows | URL |
 | --- | --- | --- |
-| Device | A board of one device's tiles. Without a saved layout it shows every tile except OOM kills, which you can add. The Services tile appears only when the device tracks services. | `?host=ID` |
+| Device | A board of one device's tiles. Without a saved layout it shows a tile for every metric the device reports except OOM kills, which you can add. | `?host=ID` |
 | Board | A named list of tiles. Each tile shows one metric of one device. | `?board=NAME&tiles=ID~METRIC,…`, with `~COL.ROW` after a pinned tile |
 
 Select **Copy link to this view** in the header. A device link identifies the device. A board link includes the tiles and their positions.
+
+The metric picker follows the selected device. A device with no swap has no swap tile or RAM chart toggle. CPU and pressure charts include only reported series. Optional sensors appear after their first reading. A missed reading leaves a gap. Offline devices keep their last known metrics.
+
+If a metric disappears, its saved tile stays in the board configuration. Edit mode lets you remove it. The tile reappears automatically when the metric returns.
 
 ### Boards
 
@@ -68,7 +72,7 @@ On a board, the status line counts offline and stale devices and devices that fa
 | Download | Download rate with the upload rate below, in decimal units (K = 1000 bytes) | Show the next interface in every tile of that device. |
 | OOM kills | Kills in the shown range, with the time of the latest. `+` means a window reached 15, the most it stores. | |
 
-"Free" memory is `MemAvailable`, which includes cache that the kernel can reclaim.
+"Free" memory is Linux `MemAvailable` or the remaining RAM after the macOS estimate of used memory.
 
 ## Charts
 
@@ -79,7 +83,7 @@ On a board, the status line counts offline and stale devices and devices that fa
 | Pressure | CPU, memory, and I/O stall share (PSI `some`) |
 | Memory | RAM or swap used. The panel's button switches between them. |
 | Swap activity | Pages swapped in and out, in bytes per second |
-| Frequency | Each CPU frequency policy, in GHz |
+| Frequency | Each Linux CPU frequency policy or Apple Silicon core, in GHz |
 | Temperature | °C |
 | Network | Receive and transmit rate of the selected interface |
 | Disk I/O | Read and write rate of one disk. **next disk** shows the next one. |
@@ -114,6 +118,8 @@ A missing window is a gap, not zero.
 
 A frequency series from `stats/time_in_state` or `scaling_cur_freq` is labeled as driver-reported. Neither frequency nor temperature alone proves throttling.
 
+On Apple Silicon, the chart averages only the time each core was active. An idle core has no reading for that sample.
+
 ### Bars mode
 
 Bars use two columns, such as eight rows for 16 cores, and one column on narrow screens. The panel scrolls when there are many CPUs. Bars reuse the latest sample and fetch nothing extra.
@@ -143,4 +149,4 @@ Available space can be smaller than total minus used, because filesystems reserv
 
 ## Services panel
 
-In a device view, the **Services** panel appears only when the probe runs with `--services`. It shows PSS by default, then CPU use since the previous snapshot, where 100% is one CPU. The selector switches to **RSS**, **Private**, or **Cgroup**. **Breakdown** under each name shows every figure. A missing figure shows `-`. See [Track service memory](../how-to/track-service-memory.md).
+In a device view, the **Services** panel appears only when the probe runs with `--services`. It shows PSS by default, then CPU use since the previous snapshot, where 100% is one CPU. The selector switches to **RSS**, **Private**, or **Cgroup**. It offers only the figures that the device reports. **Breakdown** under each name shows every figure. A missing figure shows `-`. See [Track service memory](../how-to/track-service-memory.md).

@@ -36,7 +36,7 @@ const summaries={
   memory:{label:'Memory',toggle:t=>{t.free=!t.free;},qualifier:t=>t.free?'free':'used',
     value:(t,s)=>{const p=memoryPercent(t,s);return p==null?'-':capacity(s.memory*1024*p/100);},
     sub:(t,s)=>percent(memoryPercent(t,s))+' of '+capacity(s.memory*1024),next:t=>'Show '+(t.free?'used':'free')+' memory',
-    title:'Free means MemAvailable, including reclaimable cache. Capacities are estimated from the stored 0.1% reading; K/M/G are binary units (K = 1024 bytes).'},
+    title:'Available memory includes reclaimable cache. Capacities are estimated from the stored 0.1% reading; K/M/G are binary units (K = 1024 bytes).'},
   swap:{label:'Swap',qualifier:()=>'used',value:(t,s)=>s.swap?cpu(s,'swap')==null?'-':capacity(s.swap*1024*cpu(s,'swap')/100):'off',
     sub:(t,s)=>s.swap?percent(cpu(s,'swap'))+' of '+capacity(s.swap*1024):'no swap configured'},
   temp:{label:'Temperature',qualifier:()=>'CPU',value:(t,s)=>temperatureText(cpu(s,'temp')),sub:(t,s)=>cpu(s,'temp')==null?'sensor unavailable':'thermal sensor'},
@@ -140,7 +140,19 @@ function buildChart(t) {
 function updateChart(t) {
   const d=t.def,s=t.src.state;
   if(!s)return;
+  if(t.toggle){
+    t.toggle.hidden=!(t.src.mask&32);
+    if(t.toggle.hidden)t.swap=false;
+  }
   t.fields=d.fields(t,s);t.labels=d.labels(t,s);
+  if(t.metric==='cpu')for(const [k,bit] of [[3,2048],[2,1]])if(!(t.src.mask&bit)){t.fields.splice(k,1);t.labels.splice(k,1);}
+  if(t.metric==='pressure'){
+    let n=0;
+    for(let i=0;i<3;i++)if(t.src.mask&(2<<i)){
+      t.fields[n]=t.fields[i];t.labels[n++]=t.labels[i];
+    }
+    t.fields.length=t.labels.length=n;
+  }
   t.title.textContent=typeof d.title==='function'?d.title(t):d.title;
   if(!isRate(t)&&!isLatency(t))t.unit.textContent='('+d.unit+')';
   const signature=t.fields.join(',')+'|'+t.labels.join(',')+'|'+(d.note?d.note(t,s):'');
@@ -291,7 +303,7 @@ function detailText(t,row) {
 }
 function renderInspection() {
   for(const t of charted) {
-    const g=t.geometry,row=inspection&&!t.plot.hidden&&nearest(t,inspection.time);
+    const g=t.geometry,row=inspection&&!t.el.hidden&&!t.plot.hidden&&nearest(t,inspection.time);
     t.guide.hidden=!row;t.tip.hidden=true;
     if(!row){for(const marker of t.markers||[])marker.hidden=true;continue;}
     const px=g.x(g.center(row));
@@ -383,9 +395,9 @@ const serviceMemory={
   shmem:{label:'PSS shared memory',rounded:true}
 };
 const serviceStates=['unavailable','inactive','active','failed','activating','stopping','reloading','unavailable'];
+const serviceChoices=['pss','rss','uss','memory'];
 function buildServices(t) {
   t.count=h('p');t.mode=h('select','chart-control');t.mode.setAttribute('aria-label','Service memory measurement');
-  for(const key of['pss','rss','uss','memory'])t.mode.append(new Option(serviceMemory[key].label,key));
   t.mode.addEventListener('change',()=>updateServices(t));
   t.heading=h('th','','PSS');t.rows=h('tbody');
   const cpuHeading=h('th','','CPU');cpuHeading.title='Average since the previous reading; 100% is one CPU';
@@ -398,9 +410,18 @@ function buildServices(t) {
 }
 function updateServices(t) {
   const rows=t.src.state?.services||[];
-  t.el.hidden=t.optional&&!rows.length;
-  const key=t.mode.value||'pss',selected=serviceMemory[key];
-  t.heading.textContent=selected.label;
+  if(t.optional)t.el.hidden=!rows.length;
+  // Offer the figures this device has reported.
+  let choices=t.choices||0;
+  for(const row of rows)serviceChoices.forEach((k,i)=>{if(row[k]!=null)choices|=1<<i;});
+  if(t.choices!==choices){
+    t.choices=choices;
+    const last=t.mode.value,keys=serviceChoices.filter((_,i)=>choices&(1<<i));
+    t.mode.replaceChildren(...keys.map(k=>new Option(serviceMemory[k].label,k)));
+    t.mode.value=keys.includes(last)?last:keys[0]||'';
+  }
+  const key=t.mode.value||'rss',selected=serviceMemory[key];
+  t.mode.hidden=!choices;t.heading.textContent=selected.label;
   const sorted=[...rows].sort((a,b)=>a.name.localeCompare(b.name)),signature=sorted.map(row=>row.name+(row.openrc?'\0o':'')).join('\n');
   if(signature!==t.signature) {
     t.signature=signature;t.count.textContent=rows.length?rows.length+' tracked':'none tracked';
@@ -409,7 +430,7 @@ function updateServices(t) {
       name.scope='row';name.title=row.name+(row.openrc?' (OpenRC)':'');
       for(const [field,definition] of Object.entries(serviceMemory)){
         const term=h('dt','',definition.label);if(definition.title)term.title=definition.title;
-        list.append(term,values[field]=h('dd'));
+        const value=h('dd');list.append(term,value);values[field]={term,value};
       }
       name.append(h('details','',h('summary','','Breakdown'),list));
       return {item:h('tr','',name,memory,cpu,uptime),memory,cpu,uptime,values};
@@ -419,8 +440,10 @@ function updateServices(t) {
   sorted.forEach((row,i)=>{
     const v=t.views[i];
     for(const [field,definition] of Object.entries(serviceMemory)){
-      v.values[field].textContent=capacity(row[field]);
-      v.values[field].title=definition.rounded&&row[field]!=null?'Stored rounded to four significant digits':'';
+      const {term,value}=v.values[field];
+      term.hidden=value.hidden=row[field]==null;
+      value.textContent=capacity(row[field]);
+      value.title=definition.rounded&&row[field]!=null?'Stored rounded to four significant digits':'';
     }
     v.memory.textContent=capacity(row[key]);v.memory.title=row[key]==null?'Whole-service '+selected.label+' unavailable':selected.description;
     v.cpu.textContent=percent(row.cpu);

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Works with 0.2.0 in either direction. Upgrade the hub and probes in any order.
+Works with 0.2.0 in either direction. Upgrade the hub and probes in any order. A hub returned to 0.2.0 lists offline devices again only when they reconnect. Their history stays.
 
 1. fix(hub) Idle or unauthenticated connections no longer keep devices or browsers out. When every slot is taken, the oldest connection that has not identified itself gives way.
 2. fix(hub) Wrong viewer passwords no longer delay admin sign-in.
@@ -14,6 +14,8 @@ Works with 0.2.0 in either direction. Upgrade the hub and probes in any order.
 8. fix(history) Reject truncated v1 history before reading past its end.
 9. feat(packaging) Restrict the system services further: fewer system calls, address families and devices. Disable core dumps and new privileges under OpenRC.
 10. docs Add a [security policy](SECURITY.md).
+11. feat(macos) Add experimental probe and hub builds for Apple Silicon and Intel, managed by launchd. See the [macOS guide](docs/how-to/macos.md).
+12. feat(dashboard) Hide metrics that a device does not report.
 
 ## 0.2.0
 

@@ -1,6 +1,7 @@
 /* Hub name lookup, the libc way minus plugins: /etc/hosts, then one A or
  * AAAA query over UDP to a nameserver from /etc/resolv.conf. No search
  * domains. The caller picks the family through the endpoint. */
+#define HOSTS_FILE "/etc/hosts"
 #define HOST_NAME_TEXT 254 /* 253 + NUL */
 #define NAMESERVERS 3      /* resolv.conf's MAXNS */
 #define DNS_PORT 0x3500    /* 53, network byte order */
@@ -101,7 +102,7 @@ static int parse_address(const char *s, struct endpoint *e) {
 }
 
 static int hosts_lookup(const char *name, u32 bytes, struct endpoint *e) {
-  struct lines r = open_lines("/etc/hosts");
+  struct lines r = open_lines(HOSTS_FILE);
   const char *line, *w;
   u32 n, found = 0;
   while (!found && next_line(&r, &line, &n)) {

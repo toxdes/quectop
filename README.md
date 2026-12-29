@@ -8,6 +8,7 @@ quectop is a resource monitor for Linux. It records CPU, memory, temperature, ne
 - Each device stores its own history. A hub collects copies of the history and serves the dashboard.
 - Connections between devices and the hub are encrypted and authenticated with a per-device key.
 - Supported systems: Linux 5.1 or later on x86-64, 64-bit ARM, and 32-bit ARM (ARMv6 or later).
+- Experimental [macOS builds](docs/how-to/macos.md) support Apple Silicon and Intel. One hub can monitor both Linux and macOS probes.
 
 ## Overview
 

@@ -50,7 +50,9 @@ function loadBoards() {
 const validLayout=(id,list)=>Array.isArray(list)&&list.length<=MAX_TILES&&list.every(entry=>Array.isArray(entry)&&validTile([id,...entry]));
 // OOM kills stays out of the default so summaries fill one row; it can be added.
 const defaultLayout=metricKeys.filter(metric=>metric!=='oom').map(metric=>[metric]);
-const layoutOf=id=>(layouts.get(id)||defaultLayout).map(entry=>[id,...entry]);
+// A device page shows, edits and stores only metrics the device reports.
+const reported=(id,list)=>list.filter(([metric])=>available(hostMask(id),metric));
+const layoutOf=id=>reported(id,layouts.get(id)||defaultLayout).map(entry=>[id,...entry]);
 function loadLayouts() {
   try{
     const stored=JSON.parse(localStorage.getItem('quectop-layouts'));
@@ -101,17 +103,27 @@ async function persist(next,order=deviceOrder,labels=aliases,saved=layouts){
   }catch{return false;}finally{saving=false;}
 }
 const ordered=list=>[...new Set([...deviceOrder.filter(id=>list.includes(id)),...list])];
+const hostInfo=id=>hosts.find(x=>x.id===id);
 /* A device shows its label, or the name it was added with; the hostname it reports is shown beside. */
 const hostName=id=>aliases.get(id)||id;
+// Older host indexes have no mask. Keep their existing tiles visible.
+const hostMask=id=>hostInfo(id)?.mask??-1;
+const requiresMask={swap:32,temp:64,temperature:64,pressure:14,frequency:128,network:256,traffic:256,services:512,disks:1024,oom:4096,swapio:16384,io:8192,busy:32768,latency:8192};
+function available(mask,key) {
+  const bits=requiresMask[key];
+  return !bits||Boolean(mask&bits);
+}
+const metricsFor=id=>metricKeys.filter(key=>available(hostMask(id),key));
 
 function source(id) {
   let src=sources.get(id);
-  if(!src)sources.set(id,src={id,state:null,visible:[],history:null,skipped:0,disks:null,diskError:'',iface:0,drive:0,changedAt:0,error:null,
+  if(!src)sources.set(id,src={id,mask:hostMask(id),state:null,visible:[],history:null,skipped:0,disks:null,diskError:'',iface:0,drive:0,changedAt:0,error:null,
     touch(){for(const t of tiles)if(t.src===src)t.update();queueDraw();}});
   return src;
 }
 function render() {
   clearInspection();
+  refreshPicker=null;
   if(current.kind==='device'&&!editing)current.tiles=current.host?layoutOf(current.host):[];
   const board=current.kind==='board',list=current.tiles;
   const retained=new Map();
@@ -141,6 +153,10 @@ function fillViews() {
 }
 function updateAll() {
   for(const t of tiles) {
+    if(t.host){
+      t.el.hidden=!editing&&!available(t.src.mask,t.metric);
+      if(t.el.hidden)continue;
+    }
     t.update();
     if(t.host){const issue=sourceIssue(t.src);t.host.textContent=hostName(t.src.id)+(issue?' - '+issue:'');t.host.title=issue?t.host.textContent:'';t.host.dataset.state=issue?'error':'ok';}
   }
@@ -205,7 +221,7 @@ function redraw() {
     view.colors={theme:theme+font,font:style.getPropertyValue('--font').trim(),grid:style.getPropertyValue('--grid'),muted:style.getPropertyValue('--muted'),
       palette:Array.from({length:count},(_,k)=>k<colorNames.length?style.getPropertyValue(colorNames[k]).trim():'hsl('+((k*137.508)%360).toFixed(1)+' 55% '+lightness+')')};
   }
-  for(const t of tiles)if(isChart(t.metric))draw(t);
+  for(const t of tiles)if(!t.el.hidden&&isChart(t.metric))draw(t);
   queueInspection();
 }
 function queueDraw(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;redraw();});}
@@ -260,18 +276,22 @@ async function download(id,name,signal,expected) {
   if(expected!==undefined&&size!==expected)throw invalid();
   return size===data.length?data.buffer:data.buffer.slice(0,size);
 }
-/* Hub lines: id, connected (0/1), hostname. */
+/* Hub lines: id, connected (0/1), hostname, optional metric mask. */
 async function loadHosts(signal) {
   const text=await (await request('hosts.txt',signal)).text();
   signal.throwIfAborted();
   if(text===hostsText)return;
   hostsText=text;
-  hosts=text.split('\n').map(line=>{const[id,connected,name]=line.split('\t');return{id,connected:connected==='1',name:name||id};}).filter(x=>validHost(x.id));
+  hosts=text.split('\n').map(line=>{const[id,connected,name,mask]=line.split('\t');return{id,connected:connected==='1',name:name||id,mask:Number(mask??-1)};}).filter(x=>validHost(x.id));
   if(panel.open&&role==='admin')listDevices();
   if(current.kind==='device'&&!hosts.some(x=>x.id===current.host)){
     const pick=hosts.find(x=>x.connected)||hosts[0];
     if(pick){current.host=pick.id;toURL();render();return;}
   }
+  const changed=current.kind==='device'&&sources.get(current.host)?.mask!==hostMask(current.host);
+  for(const src of sources.values())src.mask=hostMask(src.id);
+  if(changed){render();return;}
+  refreshPicker?.();
   fillViews();
 }
 /* Fetches what the view's tiles of one device need: the live snapshot,
@@ -308,7 +328,13 @@ async function refresh() {
     catch(error){if(signal.aborted)return;refreshError=error;throw error;}
     if(current.kind==='device'&&!current.host)throw noProbes;
     const needs=new Map();
-    for(const t of tiles){const need=needs.get(t.src)||{chart:false,disks:false};need.chart||=isChart(t.metric);need.disks||=t.metric==='disks';needs.set(t.src,need);}
+    for(const t of tiles){
+      const need=needs.get(t.src)||{chart:false,disks:false};
+      if(available(t.src.mask,t.metric)){
+        need.chart||=isChart(t.metric);need.disks||=t.metric==='disks';
+      }
+      needs.set(t.src,need);
+    }
     const loaded=[];
     for(const [src,need] of needs){try{loaded.push([src,await load(src,index,need,signal)]);src.error=null;}catch(error){if(signal.aborted)return;src.error=error;failure||=error;}}
     if(index!==Number(range.value))return;
@@ -413,14 +439,28 @@ function move(from,to) {
     grid.replaceChildren(...tiles.map(t=>t.el),...[...grid.children].filter(e=>e.classList.contains('add-tile')));
   });
 }
-let addHost='',addMetric=metricKeys[0];
+let addHost='',addMetric=metricKeys[0],refreshPicker;
 function addTile() {
   if(!adding||current.tiles.length>=MAX_TILES)return addTileClosed();
   const host=h('select'),metric=h('select'),add=h('button','','Add tile'),own=current.kind==='device';
   host.setAttribute('aria-label','Device');metric.setAttribute('aria-label','Metric');
-  host.append(...(own?[current.host]:hosts.map(x=>x.id)).map(id=>new Option(hostName(id),id)));metric.append(...metricKeys.map(key=>new Option(metricLabel(key),key)));
-  host.hidden=own;host.value=own?current.host:addHost||hosts[0]?.id||'';metric.value=addMetric;
-  add.addEventListener('click',()=>{const tile=[host.value,metric.value];if(!validTile(tile))return;addHost=host.value;addMetric=metric.value;current.tiles.push(tile);changed();});
+  function choose(){
+    const keys=metricsFor(host.value),last=metric.value||addMetric;
+    metric.replaceChildren(...keys.map(key=>new Option(metricLabel(key),key)));
+    metric.value=keys.includes(last)?last:keys[0];
+    add.disabled=!host.value;
+  }
+  refreshPicker=()=>{
+    const ids=own?[current.host]:hosts.map(x=>x.id),last=host.value||addHost;
+    host.replaceChildren(...ids.map(id=>new Option(hostName(id),id)));
+    host.value=ids.includes(last)?last:ids[0]||'';choose();
+  };
+  host.hidden=own;refreshPicker();host.addEventListener('change',choose);
+  add.addEventListener('click',()=>{
+    const tile=[host.value,metric.value];
+    if(!validTile(tile)||!available(hostMask(host.value),metric.value))return;
+    addHost=host.value;addMetric=metric.value;current.tiles.push(tile);changed();
+  });
   const cancel=h('button','','Cancel');
   cancel.addEventListener('click',()=>{adding=false;render();});
   return h('div','tile add-tile',host,metric,add,cancel);
@@ -457,7 +497,7 @@ async function save() {
 }
 async function saveLayout() {
   const list=current.tiles.map(([,...entry])=>entry),next=new Map(layouts);
-  if(JSON.stringify(list)===JSON.stringify(defaultLayout))next.delete(current.host);else next.set(current.host,list);
+  if(JSON.stringify(list)===JSON.stringify(reported(current.host,defaultLayout)))next.delete(current.host);else next.set(current.host,list);
   if(!(role?await persist(boards,deviceOrder,aliases,next):storeLayouts(next))){boardFailure('Could not save layout. Try again.');return;}
   boardError='';editing=false;render();
 }

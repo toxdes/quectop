@@ -1,7 +1,5 @@
-/* Only fixed executable paths, verbs and unit names reach execve. */
-#ifndef SYSTEMCTL
-#define SYSTEMCTL "/usr/bin/systemctl"
-#endif
+/* Service managers. Each platform supplies manager_for, control and
+ * require_manager. */
 enum manager { NONE, SYSTEM, USER, OPENRC };
 enum action {
   ACTIVE,
@@ -15,12 +13,20 @@ enum action {
   PREPARE
 };
 static int present(const char *path, long flags) {
-  long fd = openat(AT_CWD, path, flags | CLOEXEC, 0);
+  long fd = open_file(AT_CWD, path, flags | CLOEXEC, 0);
   if (fd < 0)
     return 0;
   release_fd(fd);
   return 1;
 }
+
+#ifdef __APPLE__
+#include "darwin/launchd.h"
+#else
+/* Only fixed executable paths, verbs and unit names reach execve. */
+#ifndef SYSTEMCTL
+#define SYSTEMCTL "/usr/bin/systemctl"
+#endif
 static enum manager manager_for(int user) {
   if (user)
     return USER;
@@ -108,6 +114,8 @@ static int control(enum manager m, enum action action, char **env) {
     fail("service unavailable; check installation and service manager");
   return !rc;
 }
+/* Alpine packages leave the account and settings directory to first use. */
+#define unprepared(m) ((m) == OPENRC && !present(SYSTEM_DIR, PATH_ONLY | NOFOLLOW))
 static void require_manager(enum manager m) {
   if (m == NONE)
     fail("no supported service manager; use " PROGRAM_NAME " run");
@@ -120,3 +128,4 @@ static void require_manager(enum manager m) {
   if (m == OPENRC && !present("/etc/init.d/" PROGRAM_NAME, PATH_ONLY))
     fail("install the OpenRC service first");
 }
+#endif

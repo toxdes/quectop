@@ -60,40 +60,16 @@ static void index_keys(struct registry *r) {
     fail("invalid or duplicate device key, or device limit exceeded");
 }
 
-/* Pin the inode before opening for I/O. Even a substituted device node
- * must not get opened by the privileged reader. */
-static long regular_at(long parent, const char *name) {
-  long pin = openat(parent, name, PATH_ONLY | CLOEXEC | NOFOLLOW, 0);
-  if (pin < 0)
-    return pin;
-  if (regular_file(pin, 0) < 0) {
-    release_fd(pin);
-    return -22;
-  }
-  static const char base[] = "/proc/self/fd/";
-  char path[sizeof(base) + 10], *p = path + sizeof(path) - 1;
-  *p = 0;
-  u32 value = (u32)pin;
-  do {
-    *--p = (char)('0' + value % 10);
-    value /= 10;
-  } while (value);
-  p -= sizeof(base) - 1;
-  memcpy(p, base, sizeof(base) - 1);
-  long fd = openat(AT_CWD, p, RDONLY | CLOEXEC | NONBLOCK, 0);
-  release_fd(pin);
-  return fd;
-}
 /* Walk each component to reject symlinked ancestors on Linux 5.1 too. */
 static long file_at_path(const char *path, const char *leaf) {
-  if (*path != '/')
+  if (!absolute_path(path))
     fail("absolute path required");
-  long dir = subdir(AT_CWD, "/", 0);
+  long dir = open_root(&path);
   char part[256];
   while (dir >= 0 && *path) {
     ++path;
     const char *end = path;
-    while (*end && *end != '/')
+    while (*end && !path_separator(*end))
       end++;
     if (end == path)
       continue;
@@ -126,16 +102,16 @@ static void import_keys(struct registry *r, const char *path) {
 
 #if HUB_CLI
 static void open_registry(struct store *st, int create) {
-  long rc = create ? call4(N_mkdir, st->dir, (long)".devices", 0700, 0) : -17;
+  long rc = create ? make_directory_mode(st->dir, ".devices", 0700) : -17;
   registry_dir = subdir(st->dir, ".devices", 0);
   check(registry_dir, "missing device registry; run up");
   struct attrs a = attributes(registry_dir);
   if (a.owner != st->owner)
     fail("unsafe registry owner");
   if (!rc && !st->user) {
-    check(call4(A_fchown, registry_dir, 0, st->group, 0),
+    check(set_group(registry_dir, st->group),
           "cannot set registry group");
-    check(call4(A_fchmod, registry_dir, 0770, 0, 0), "cannot protect registry");
+    check(set_mode(registry_dir, 0770), "cannot protect registry");
     a = attributes(registry_dir);
   }
   if ((a.mode & 0777) != (st->user ? 0700 : 0770) ||
@@ -229,7 +205,7 @@ static void hub_enroll(struct store *st, struct settings *o, int first,
       if (r.count == REGISTRY_LIMIT)
         fail("device limit reached");
       u8 key[KEY_BYTES];
-      if (call4(N_getrandom, (long)key, sizeof(key), 0, 0) != sizeof(key))
+      if (random_bytes(key, sizeof(key)) != sizeof(key))
         fail("cannot generate device key");
       char hex[2 * KEY_BYTES + 1];
       for (u32 j = 0; j < sizeof(key); j++) {

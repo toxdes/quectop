@@ -2,6 +2,12 @@
  * --keys file and a probe's --key-file. The key is the Noise PSK (noise.h). */
 #define KEY_BYTES 32
 
+static long managed_fd = -1;
+static u32 managed_group;
+
+#ifdef __APPLE__
+#include "darwin/auth.h"
+#else
 static int regular_file(long fd, u32 *links) {
   u8 info[256]; /* struct statx */
   u32 mask = links ? 7 : 3; /* STATX_TYPE | STATX_MODE [| STATX_NLINK] */
@@ -14,8 +20,6 @@ static int regular_file(long fd, u32 *links) {
   return (mode & 0170000) == 0100000 ? mode : -1;
 }
 
-static long managed_fd = -1;
-static u32 managed_group;
 /* Byte 1 identifies the loaded settings inode. Byte 0 marks readiness.
  * OFD locks survive unrelated closes and follow the settings descriptor. */
 static int readiness(long fd, int query, int connected, int byte) {
@@ -36,11 +40,6 @@ static int readiness(long fd, int query, int connected, int byte) {
     check(rc, "cannot access readiness lock");
   return lock.type != 2;
 }
-static void mark_ready(int ready) {
-  if (managed_fd >= 0)
-    readiness(managed_fd, 0, ready, 0);
-}
-
 /* System keys are root-owned and readable by the dedicated service group. */
 static int private_file(long fd) {
   if (managed_group) {
@@ -52,6 +51,11 @@ static int private_file(long fd) {
   }
   int mode = regular_file(fd, 0);
   return mode >= 0 && !(mode & 077);
+}
+#endif
+static void mark_ready(int ready) {
+  if (managed_fd >= 0)
+    readiness(managed_fd, 0, ready, 0);
 }
 
 static int hex_digit(char c) {

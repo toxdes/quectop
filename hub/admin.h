@@ -19,9 +19,9 @@ static void admin_command(int argc, char **argv, char **env) {
   if (argc != 3 && !user)
     fail("expected admin enable, rotate, disable or private");
   if (!user && uid())
-    fail("system changes require root");
-  check(call4(A_prctl, 4, 0, 0, 0), "cannot disable core dumps");
-  call4(A_umask, 077, 0, 0, 0);
+    fail("system changes require " ROOT);
+  check(disable_dumps(), "cannot disable core dumps");
+  private_umask();
   enum manager m = manager_for(user);
   require_manager(m);
   struct store st;
@@ -40,7 +40,7 @@ static void admin_command(int argc, char **argv, char **env) {
   char token[73] = "qtadmin_", record[66];
   if (enable || rotate) {
     u8 random[32];
-    if (call4(N_getrandom, (long)random, 32, 0, 0) != 32)
+    if (random_bytes(random, 32) != 32)
       fail("cannot generate admin key");
     as_hex(token + 8, random);
     crypto_wipe(random, 32);
@@ -48,13 +48,13 @@ static void admin_command(int argc, char **argv, char **env) {
   } else if (equal(action, "disable"))
     admin_enabled = 0;
   else if (equal(action, "private")) {
-    check(call4(N_flock, registry_dir, 6, 0, 0), "device registry busy");
+    check(lock_file(registry_dir, 1), "device registry busy");
     managed_group = user ? 0 : st.group;
     check(load_viewer(), "cannot read viewer settings");
     if (viewer_mode == VIEWER_OPEN) {
-      check(call4(N_unlink, registry_dir, (long)".viewer", 0, 0),
+      check(remove_file(registry_dir, ".viewer"),
             "cannot turn off public access");
-      check(call4(A_fsync, registry_dir, 0, 0, 0), "cannot sync registry");
+      check(sync_directory(registry_dir), "cannot sync registry");
     }
   } else
     fail("unknown action; manage viewer access in the dashboard");

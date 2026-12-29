@@ -1,11 +1,11 @@
 /* Creates path and its missing parents; path is restored before returning. */
 static void make_directories(char *path, const char *what) {
-  for (char *p = path + (*path == '/');; ++p) {
-    if (*p && *p != '/')
+  for (char *p = path + (path_separator(*path));; ++p) {
+    if (*p && !path_separator(*p))
       continue;
     char saved = *p;
     *p = 0;
-    long result = call4(N_mkdir, AT_CWD, (long)path, 0755, 0);
+    long result = make_directory(AT_CWD, path);
     *p = saved;
     if (result < 0 && result != -17) /* EEXIST is checked by the caller. */
       fail(what);
@@ -23,9 +23,9 @@ static long prepare_data_directory(const char **directory, char **env) {
         path = *env + 5;
         break;
       }
-    if (!path || path[0] != '/')
-      fail("HOME must be an absolute path; use --data-dir DIR");
-    suffix = "/.local/state/" PROGRAM_NAME;
+    if (!path || !absolute_path(path))
+      fail(HOME_NAME " must be an absolute path; use --data-dir DIR");
+    suffix = DATA_SUFFIX;
   }
   if (!*path)
     fail("data directory must not be empty");
@@ -40,10 +40,10 @@ static long prepare_data_directory(const char **directory, char **env) {
     }
   }
   *end = 0;
-  long fd = openat(AT_CWD, start, RDONLY | DIRECTORY, 0);
+  long fd = open_file(AT_CWD, start, RDONLY | DIRECTORY, 0);
   if (fd == -2) { /* ENOENT */
     make_directories(start, "cannot create data directory");
-    fd = openat(AT_CWD, start, RDONLY | DIRECTORY, 0);
+    fd = open_file(AT_CWD, start, RDONLY | DIRECTORY, 0);
   }
   check(fd, "cannot open output directory");
   *directory = start;

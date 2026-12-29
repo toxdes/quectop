@@ -7,6 +7,7 @@ import hashlib
 import http.client
 import os
 from pathlib import Path
+import plistlib
 import select
 import signal
 import socket
@@ -18,6 +19,66 @@ import termios
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+MACOS = sys.platform == "darwin"
+LOOPBACK = "lo0" if MACOS else "lo"
+
+
+def finished(number):
+    try:
+        os.kill(number, 0)
+    except ProcessLookupError:
+        return True
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(number)], capture_output=True)
+    return state.stdout.strip()[:1] in (b"", b"Z")
+
+
+def stop(pid):
+    number = int(pid.read_text())
+    os.kill(number, signal.SIGTERM)
+    pid.unlink()
+    for _ in range(200):
+        if finished(number):
+            break
+        time.sleep(.01)
+
+
+def start(home, name, command):
+    with (home / "log").open("ab") as log:
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+    (home / (name + ".pid")).write_text(str(process.pid))
+
+
+def launchd():
+    """Stand in for launchctl in test builds only. Run the job as its plist says."""
+    verb, target, *rest = sys.argv[1:]
+    home = Path.home()
+    domain = f"gui/{os.getuid()}"
+    if verb == "bootstrap":
+        assert target == domain
+        path = Path(*rest)
+        assert path.parent == home / "Library/LaunchAgents"
+        job = plistlib.loads(path.read_bytes())
+        assert job["Label"] == path.stem and job["RunAtLoad"] is True
+        assert job["KeepAlive"] == {"SuccessfulExit": False} and "UserName" not in job
+        assert Path(job["StandardErrorPath"]).parent == home / "Library/Logs"
+        name = path.stem.removeprefix("com.toxdes.")
+        assert job["ProgramArguments"] == [str(home / name), "run", "--managed-user"]
+        for failure in (home / "fail-start", home / "fail-restart"):
+            if failure.exists():
+                failure.unlink()
+                return 5
+        assert not (home / (name + ".pid")).exists()
+        start(home, name, job["ProgramArguments"])
+        return 0
+    assert not rest and target.startswith(domain + "/com.toxdes.")
+    pid = home / (target.split("com.toxdes.")[1] + ".pid")
+    if not pid.exists():
+        return 113
+    if verb == "bootout":
+        stop(pid)
+    else:
+        assert verb == "print", verb
+    return 0
 
 
 def manager():
@@ -47,32 +108,38 @@ def manager():
     elif verb in ("stop", "restart"):
         if not pid.exists():
             return 0
-        number = int(pid.read_text())
-        os.kill(number, signal.SIGTERM)
-        pid.unlink()
-        for _ in range(200):
-            path = Path(f"/proc/{number}/stat")
-            try:
-                if path.read_text().split()[2] == "Z":
-                    break
-            except FileNotFoundError:
-                break
-            time.sleep(.01)
+        stop(pid)
     elif verb != "start":
         raise ValueError(verb)
     if verb in ("start", "restart"):
-        with (home / "log").open("ab") as log:
-            process = subprocess.Popen([home / name, "run", "--managed-user"],
-                                       stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-        pid.write_text(str(process.pid))
+        start(home, name, [home / name, "run", "--managed-user"])
     return 0
+
+
+def enabled(home, name):
+    if MACOS:
+        return (home / f"Library/LaunchAgents/com.toxdes.{name}.plist").exists()
+    return (home / (name + ".enabled")).exists()
 
 
 def build(home, sanitize):
     # No runtime executable-path override in the installed programs.
-    systemctl = home / "systemctl"
+    systemctl = home / ("launchctl" if MACOS else "systemctl")
     systemctl.write_bytes(Path(__file__).read_bytes())
     systemctl.chmod(0o700)
+    if MACOS:
+        (home / "Library").mkdir()
+        for name, source in [("quectop", "main.c"), ("quectop-hub", "hub/main.c")]:
+            subprocess.run(["cc", "-Os", "-std=c11", "-D_DARWIN_C_SOURCE", "-w",
+                            '-DQUECTOP_VERSION="test"', f'-DLAUNCHCTL="{systemctl}"',
+                            *(["-g", "-fsanitize=address,undefined",
+                               "-fno-sanitize-recover=all"] if sanitize else []),
+                            source, "vendor/monocypher/monocypher.c",
+                            "vendor/monocypher/monocypher-ed25519.c",
+                            *(["hub/assets.S"] if name.endswith("hub") else
+                              ["-framework", "IOKit", "-framework", "CoreFoundation"]),
+                            "-o", home / name], cwd=ROOT, check=True)
+        return
     for name, source in [("quectop", "main.c"), ("quectop-hub", "hub/main.c")]:
         flags = ["-Os", "-ffreestanding", "-fno-builtin", "-fno-pie", "-no-pie",
                  '-DQUECTOP_VERSION="test"', f'-DSYSTEMCTL="{systemctl}"']
@@ -111,31 +178,39 @@ int main(int argc, char **argv, char **env) {
 
 
 def check_prompt(probe, env):
-    master, slave = os.openpty()
-    before = termios.tcgetattr(slave)
-    try:
-        for interrupt in (False, True):
+    for interrupt in (False, True):
+        # macOS revokes a terminal when its session ends, so read it through master.
+        master, slave = os.openpty()
+        before = termios.tcgetattr(master)
+        try:
             with subprocess.Popen([probe, "up", "--user"], env=env,
                                   preexec_fn=lambda: os.login_tty(slave),
                                   pass_fds=(slave,)) as child:
                 try:
                     assert select.select([master], [], [], 5)[0]
                     assert b"Device credential" in os.read(master, 256)
-                    assert not termios.tcgetattr(slave)[3] & termios.ECHO
+                    assert not termios.tcgetattr(master)[3] & termios.ECHO
                     if interrupt:
                         child.send_signal(signal.SIGINT)
                     else:
                         os.write(master, b"invalid-private-test-input\n")
-                    assert child.wait(timeout=5) in (1, -signal.SIGINT)
-                    assert termios.tcgetattr(slave) == before
+                    shown = b""
+                    deadline = time.monotonic() + 5
+                    # macOS ends the process only once its output has been read.
+                    while child.poll() is None and time.monotonic() < deadline:
+                        if select.select([master], [], [], .05)[0]:
+                            shown += os.read(master, 4096)
+                    assert child.wait(timeout=0) in (1, -signal.SIGINT)
+                    assert termios.tcgetattr(master) == before
                     if select.select([master], [], [], .05)[0]:
-                        assert b"private-test-input" not in os.read(master, 4096)
+                        shown += os.read(master, 4096)
+                    assert b"private-test-input" not in shown
                 finally:
                     if child.poll() is None:
                         child.kill()
-    finally:
-        os.close(slave)
-        os.close(master)
+        finally:
+            os.close(slave)
+            os.close(master)
 
 
 def check_private(path, directory=False):
@@ -198,7 +273,7 @@ def exercise(home):
     endpoint = f"127.0.0.1:{port}"
     (home / "fail-start").touch()
     run(hub, "up", "--probes", endpoint, "--http", "off", ok=False)
-    assert not (home / "quectop-hub.enabled").exists()
+    assert not enabled(home, "quectop-hub")
     assert not (home / "quectop-hub.pid").exists()
     run(hub, "up", "--probes", endpoint, "--http", "off", "--advertise", "127.0.0.1")
     with socket.socket() as sock:
@@ -279,7 +354,7 @@ def exercise(home):
     assert credential.startswith(b"qt2_") and credential != previous
     run(probe, "up", "--token", previous, ok=False)
     run(probe, "up", "--token", credential.replace(b"qt2_", b"qt1_"), ok=False)
-    assert b"Connected" in run(probe, "up", "--token", credential, "--interface", "lo")
+    assert b"Connected" in run(probe, "up", "--token", credential, "--interface", LOOPBACK)
     assert request("/admin/renew", "POST", **add).status == 412
     assert credential.split(b"/")[-1] not in keys.read_bytes()
     assert not (config / ".claim").exists()
@@ -298,7 +373,7 @@ def exercise(home):
     row = b"browser " + credential.split(b"/")[-1] + b"\n"
     tag = hashlib.blake2b(row, digest_size=32).hexdigest().encode()
     (config / ".claim").write_bytes(tag + permanent.split()[1])
-    assert b"Connected" in run(probe, "up", "--token", credential, "--interface", "lo")
+    assert b"Connected" in run(probe, "up", "--token", credential, "--interface", LOOPBACK)
     assert keys.read_bytes() == permanent
     assert request("/admin/revoke", "POST", **add).status == 200
     assert b"browser" not in run(hub, "status")
@@ -318,7 +393,7 @@ def exercise(home):
                              capture_output=True, timeout=12)
     assert printed.returncode == 0 and printed.stderr.endswith(b"echo  | sudo quectop up --stdin"), printed
     assert printed.stdout.startswith(f"'qt2_[::1]:{port}/six/".encode()) and printed.stdout.endswith(b"'\n")
-    assert b"Connected" in run(probe, "up", "--token", printed.stdout.strip(b"'\n"), "--interface", "lo")
+    assert b"Connected" in run(probe, "up", "--token", printed.stdout.strip(b"'\n"), "--interface", LOOPBACK)
     assert b"six  connected" in run(hub, "status")
     assert request("/admin/address", **api).body == f"[::1]:{port}".encode()
     run(probe, "down")
@@ -434,7 +509,7 @@ def exercise(home):
         assert not keys.exists()
     # A wrong device name cannot redeem the token.
     run(probe, "up", "--stdin", data=token.replace(b"/web1/", b"/other/"), ok=False)
-    assert b"Connected" in run(probe, "up", "--stdin", "--interface", "lo", data=token)
+    assert b"Connected" in run(probe, "up", "--stdin", "--interface", LOOPBACK, data=token)
     assert b"web1  connected" in run(hub, "status")
     assert token.split(b"/")[-1].strip() not in run(probe, "status")
     check_private(config, directory=True)
@@ -476,7 +551,7 @@ def exercise(home):
     (home / "fail-start").touch()
     run(hub, "up", "--http", "127.0.0.1:8081", ok=False)
     assert hub_options.read_bytes() == before
-    assert not (home / "quectop-hub.enabled").exists()
+    assert not enabled(home, "quectop-hub")
     assert not (home / "quectop-hub.pid").exists()
     # Import private 0.1.x files, preserving credentials and existing history.
     old = home / "old"
@@ -516,7 +591,7 @@ def exercise(home):
     run(hub, "up", "--keys", legacy, "--probes", endpoint, "--http", "off")
     run(hub, "up", "--keys", legacy, ok=False)
     assert b"Connected" in run(probe, "up", "--key-file", legacy, "--hub", endpoint,
-                               "--interface", "lo")
+                               "--interface", LOOPBACK)
     assert b"web1  connected" in run(hub, "status")
     assert keys.read_bytes() == legacy.read_bytes()
     run(probe, "down")
@@ -527,11 +602,13 @@ def exercise(home):
 if __name__ == "__main__":
     if Path(sys.argv[0]).name == "systemctl":
         sys.exit(manager())
+    if Path(sys.argv[0]).name == "launchctl":
+        sys.exit(launchd())
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sanitize", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="quectop-cli-") as tmp:
-        home = Path(tmp)
+        home = Path(tmp).resolve()  # /var is a symlink on macOS
         build(home, args.sanitize)
         try:
             exercise(home)

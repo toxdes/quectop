@@ -11,7 +11,7 @@ if(assets==='web'){
   source=await bundle.outputs[0].text();
 }
 const ids=[...html.matchAll(/id="([^"]+)"/g)].map(m=>m[1]);
-let strokes=0,failNext=false,failHosts=false,failStorage=false,wrongLength='',timer;
+let strokes=0,failNext=false,failHosts=false,failStorage=false,wrongLength='',timer,created=0;
 const frames=[],noop=()=>{},context2d=new Proxy({},{get:(_,key)=>key==='stroke'?()=>strokes++:key==='measureText'?value=>({width:String(value).length*8.4}):noop,set:()=>true});
 // A minimal element: real child lists, listeners and attributes.
 const node=()=>{const e={value:'',dataset:{},style:{setProperty:noop},textContent:'',className:'',children:[],listeners:{},attributes:{},offsetWidth:210,offsetHeight:180,
@@ -24,7 +24,7 @@ const nodes=Object.fromEntries(ids.map(id=>[id,node()])),requests=[],hostRequest
 const location={search:''};
 let hostsText='fixture\t1\tfixture-host\nother\t0\tother-host\n';
 nodes.range.value='1';
-const document={hidden:false,documentElement:node(),listeners:{},createElement:node,getElementById(id){if(!nodes[id])throw Error('Missing element '+id);return nodes[id];},addEventListener(name,fn){this.listeners[name]=fn;}};
+const document={hidden:false,documentElement:node(),listeners:{},createElement(){created++;return node();},getElementById(id){if(!nodes[id])throw Error('Missing element '+id);return nodes[id];},addEventListener(name,fn){this.listeners[name]=fn;}};
 class Option{constructor(text,value){Object.assign(this,node(),{textContent:text,value});}}
 const context=vm.createContext({document,console,location,Option,performance,URLSearchParams,addEventListener(name,fn){windowListeners[name]=fn;},DataView,Uint8Array,Date,Math,Number,Error,Promise,AbortSignal,AbortController,TextDecoder,TextEncoder,
   history:{replaceState(_,__,url){location.search=url;}},navigator:{clipboard:{writeText:async()=>{}}},confirm:()=>true,
@@ -91,16 +91,25 @@ async function main(){
   if(process.env.QUECTOP_TEST_SERVICES){
     const mode=part(services,'chart-control'),table=part(services,'service-table'),rows=table.children[2],heading=table.children[1].children[0].children[1];
     assert(!services.hidden&&rows.children.length===1,'service table shown');
-    mode.value='pss';mode.listeners.change();
-    assert(heading.textContent==='PSS','PSS heading');
-    assert(rows.children[0].children[1].textContent!=='-','PSS value');
-    assert(rows.children[0].children[0].children[1].children[1].children.length===14,'memory breakdown fields');
-    mode.value='rss';mode.listeners.change();
-    assert(heading.textContent==='RSS','RSS selector');
-    mode.value='memory';mode.listeners.change();
-    assert(rows.children[0].children[1].title.includes('cgroup'),'cgroup semantics');
-    assert(rows.children[0].children[2].textContent==='12.5%','service CPU share');
-    assert(rows.children[0].children[3].title.includes('main service process'),'OpenRC uptime semantics');
+    if(process.env.QUECTOP_TEST_SERVICES==='rss'){
+      const [name,memory,share,uptime]=rows.children[0].children;
+      assert(mode.children.length===1&&mode.value==='rss'&&heading.textContent==='RSS','only the reported figure is offered');
+      assert(name.title==='user/homebrew.mxcl.example','launchd label preserved');
+      assert(memory.textContent==='64.0K'&&share.textContent==='12.5%','RSS and CPU without PSS');
+      assert(name.children[1].children[1].children.filter(e=>!e.hidden).length===2,'breakdown omits missing figures');
+      assert(uptime.title.includes('main service process'),'process age');
+    }else{
+      mode.value='pss';mode.listeners.change();
+      assert(heading.textContent==='PSS','PSS heading');
+      assert(rows.children[0].children[1].textContent!=='-','PSS value');
+      assert(rows.children[0].children[0].children[1].children[1].children.length===14,'memory breakdown fields');
+      mode.value='rss';mode.listeners.change();
+      assert(heading.textContent==='RSS','RSS selector');
+      mode.value='memory';mode.listeners.change();
+      assert(rows.children[0].children[1].title.includes('cgroup'),'cgroup semantics');
+      assert(rows.children[0].children[2].textContent==='12.5%','service CPU share');
+      assert(rows.children[0].children[3].title.includes('main service process'),'OpenRC uptime semantics');
+    }
   }else assert(services.hidden,'device view hides an empty service tile');
   assert(part(tile('temp'),'value').textContent.endsWith('C'),'temperature summary');
   assert(requests.filter(x=>x==='1d.v2.bin').length===1,'initial selected history');
@@ -132,6 +141,16 @@ async function main(){
   const previous=part(tile('usage'),'value').textContent;failNext=true;await poll();assert(nodes.status.dataset.state==='error','failed refresh state');
   assert(part(tile('usage'),'value').textContent===previous,'retain last good measurements');
   await poll();
+  hostsText='fixture\t1\tfixture-host\t20\nother\t0\tother-host\t80\n';await poll();
+  assert(!tile('temp')&&!tile('temperature')&&!tile('services')&&!tile('swap')&&!tile('frequency')&&!tile('traffic')&&!tile('disks')&&!tile('io')&&!tile('busy')&&!tile('latency')&&!tile('swapio'),'unsupported tiles omitted');
+  assert(part(tile('ram'),'chart-control').hidden,'no swap history toggle');
+  assert(part(tile('cpu'),'graph-dots').children.length===2&&part(tile('pressure'),'graph-dots').children.length===1,'partial chart series');
+  const allocated=created;
+  await poll();
+  assert(created===allocated,'stable capability mask retains tiles and legends');
+  hostsText='fixture\t1\tfixture-host\t24592\nother\t0\tother-host\t16\n';await poll();
+  assert(tile('io')&&tile('latency')&&tile('swapio')&&!tile('busy'),'disk busy and swap activity are separate from disk I/O and OOM kills');
+  hostsText='fixture\t1\tfixture-host\t65535\nother\t0\tother-host\t16\n';await poll();
   // A device page edits like a board of that device's tiles; the default layout stores nothing.
   assert(!nodes.edit.hidden&&nodes.edit.attributes['aria-label']==='Edit layout','device page is editable');
   const reorder=async key=>{nodes.edit.listeners.click();await settle();part(tile('usage'),'tile-drag').listeners.keydown({key,preventDefault:noop});nodes.edit.listeners.click();await settle();};
@@ -152,6 +171,12 @@ async function main(){
   await view('new');
   assert(nodes.host.textContent==='board1'&&!nodes['board-name'].hidden&&nodes.edit.attributes['aria-pressed']==='true','new board in edit mode');
   nodes['board-name'].value='Edge';
+  const [chooser,metric]=nodes.tiles.children.at(-1).children;
+  const original=hostRequests.length;
+  chooser.value='other';chooser.listeners.change();
+  assert(!metric.children.some(x=>x.value==='temp'||x.value==='pressure'),'offline device filters picker');
+  chooser.value='fixture';chooser.listeners.change();
+  assert(metric.children.some(x=>x.value==='temp')&&hostRequests.length===original,'switching devices uses the index');
   for(const metric of ['usage','cpu','temp']){
     const form=nodes.tiles.children.at(-1),[device,chosen,add]=form.children;
     device.value='fixture';chosen.value=metric;add.listeners.click();await settle();
@@ -204,6 +229,18 @@ async function main(){
   assert(JSON.parse(stored['quectop-boards']).length===2,'delete retry removes the saved board');
   await view('b:1');
   assert(nodes.tiles.children.length===1&&tile('temp'),'valid entries survive malformed saved tiles');
+  hostsText='fixture\t1\tfixture-host\t16\n';await poll();
+  assert(tile('temp').hidden,'unavailable saved tile hidden');
+  hostsText='fixture\t0\tfixture-host\t80\n';await poll();
+  assert(!tile('temp').hidden,'existing tile restored without editing the board');
+  location.search='?board=Mac&tiles=fixture~time,fixture~services';start();await settle();
+  assert(tile('services').hidden,'saved service tile hidden');
+  part(tile('time'),'summary-body').listeners.click();
+  assert(tile('services').hidden,'changing a summary keeps unsupported tiles hidden');
+  nodes.edit.listeners.click();
+  assert(!tile('services').hidden&&part(tile('services'),'tile-remove'),'unavailable tile can still be removed');
+  nodes['cancel-edit'].listeners.click();
+  hostsText='fixture\t1\tfixture-host\t65535\nother\t0\tother-host\t16\n';await view('b:1');await poll();
   const priorFetch=context.fetch;
   let shared=new Uint8Array(),role='admin',copied='',viewerMode='off';
   context.navigator.clipboard.writeText=async text=>{copied=text;};

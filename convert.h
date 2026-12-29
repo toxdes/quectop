@@ -6,8 +6,10 @@
  * v1 files stay in place; 180d and 365d come from the v1 90d ring, weighting
  * each 90d window equally. */
 #define V1_TIERS 5
+#ifdef __linux__ /* v1 */
 static const char *const v1_files[V1_TIERS] = {
     "1h.v1.bin", "1d.v1.bin", "7d.v1.bin", "30d.v1.bin", "90d.v1.bin"};
+#endif
 #define DROPPED 0xffffffffU
 
 /* The layout a conversion must produce; the hub derives it from v1. */
@@ -260,6 +262,7 @@ struct merge {
   u64 *sum;
   u32 *count;
 };
+#ifdef __linux__ /* v1 */
 static int is_rate(const struct device *t, u32 k) {
   return k >= t->at.rates && k < t->at.latency;
 }
@@ -293,32 +296,29 @@ static void finish_merge(struct merge *m, struct decoded *out,
       out->mean[k] = is_rate(t, k) ? network_pack(mean) : mean;
     }
 }
-
+#endif
 static void unmap_ring(struct source_ring *r) {
   if (r->map)
-    call4(N_unmap, (long)r->map, (long)r->size, 0, 0);
+    unmap_memory((void *)r->map, r->size);
   r->map = 0;
 }
 /* Maps a whole regular file of at least minimum bytes read-only; 0 when
  * absent or smaller. */
 static const u8 *map_file(long dir, const char *name, u64 minimum, u64 *size) {
-  long fd = openat(dir, name, RDONLY | NOFOLLOW | NONBLOCK, 0);
+  long fd = open_file(dir, name, RDONLY | NOFOLLOW | NONBLOCK, 0);
   if (fd < 0)
     return 0;
   i64 bytes = regular_file(fd, 0) < 0 ? -1 : seek_file(fd, 0, 2);
   long mapped = bytes > 0 && (u64)bytes >= minimum
-                    ? call6(N_mmap, 0, (long)bytes, 1, 2, fd, 0) /* PRIVATE */
+                    ? map_input(fd, bytes)
                     : -1;
-  call4(N_close, fd, 0, 0, 0);
+  close_file(fd);
   if ((unsigned long)mapped >= (unsigned long)-4095)
     return 0;
   *size = (u64)bytes;
   return (const u8 *)mapped;
 }
-static long map_bytes(unsigned long bytes) {
-  long mapped = call6(N_mmap, 0, (long)bytes, 3, 0x22, -1, 0);
-  return (unsigned long)mapped >= (unsigned long)-4095 ? 0 : mapped;
-}
+#ifdef __linux__ /* v1 */
 static u32 v1_value_bits(const struct shape *s) {
   return 10 * (s->cores + 9) + 12 + s->frequencies * s->frequency_bits +
          28 * s->interfaces;
@@ -372,6 +372,7 @@ static int map_v1(long dir, u32 tier, const u8 *first, struct source_ring *r) {
   }
   return 1;
 }
+#endif
 /* Interface and drive names fill the metadata after the IDs exactly. */
 static int names_fit(const struct device *d, u32 metadata_bytes) {
   u32 at = id_bytes_of(&d->shape, d->id_bits);
@@ -473,12 +474,11 @@ static int replace_ring(long dir, u32 tier, const u8 *file, unsigned long size,
   long fd = temporary_output_mode(dir, temporary, 0644);
   int ok = fd >= 0 && try_write_all(fd, file, size);
   if (fd >= 0)
-    ok &= call4(N_close, fd, 0, 0, 0) == 0;
-  ok = ok && (archive < 0 || call6(N_linkat, dir, (long)filenames[tier],
-                                   archive, (long)filenames[tier], 0, 0) == 0);
-  ok = ok && call4(N_rename, dir, (long)temporary, dir, (long)filenames[tier]) == 0;
+    ok &= close_file(fd) == 0;
+  ok = ok && (archive < 0 || link_file(dir, filenames[tier], archive) == 0);
+  ok = ok && rename_file(dir, temporary, filenames[tier]) == 0;
   if (!ok)
-    call4(N_unlink, dir, (long)temporary, 0, 0);
+    remove_file(dir, temporary);
   return ok;
 }
 static void target_device(const struct target *t, struct device *d) {
@@ -488,6 +488,7 @@ static void target_device(const struct target *t, struct device *d) {
   locate(d, 2);
 }
 
+#ifdef __linux__ /* v1 */
 /* Writes v2 tier from rings[], a v1 ring per v1 tier. 1 on success. */
 static int write_v1_tier(long dir, u32 tier, const struct source_ring *rings,
                          const struct device *f, const struct target *t,
@@ -548,14 +549,14 @@ static int write_v1_tier(long dir, u32 tier, const struct source_ring *rings,
     }
   }
   int ok = replace_ring(dir, tier, file, size, -1);
-  call4(N_unmap, (long)file, (long)size, 0, 0);
+  unmap_memory(file, size);
   return ok;
 }
 
 static int v2_present(long dir, u32 tier) {
-  long fd = openat(dir, filenames[tier], PATH_ONLY | NOFOLLOW, 0);
+  long fd = open_file(dir, filenames[tier], PATH_ONLY | NOFOLLOW, 0);
   if (fd >= 0)
-    call4(N_close, fd, 0, 0, 0);
+    close_file(fd);
   return fd != -2;
 }
 
@@ -609,13 +610,13 @@ static int convert_history(long dir, const struct target *want) {
         ++written;
     }
     if (base)
-      call4(N_unmap, (long)base, (long)scratch, 0, 0);
+      unmap_memory(base, scratch);
   }
   for (u32 i = 0; i < V1_TIERS; ++i)
     unmap_ring(&rings[i]);
   return written;
 }
-
+#endif
 static int same_device(const struct device *a, const struct device *b,
                        u32 metadata_bytes) {
   const struct shape *x = &a->shape, *y = &b->shape;
@@ -630,24 +631,24 @@ static int same_device(const struct device *a, const struct device *b,
 }
 /* Opens archive/<Unix seconds>/ in dir, creating both; negative on failure. */
 static long archive_directory(long dir) {
-  long rc = call4(N_mkdir, dir, (long)"archive", 0700, 0);
+  long rc = make_directory_mode(dir, "archive", 0700);
   if (rc < 0 && rc != -17)
     return rc;
-  long root = openat(dir, "archive", RDONLY | DIRECTORY | NOFOLLOW, 0);
+  long root = open_file(dir, "archive", RDONLY | DIRECTORY | NOFOLLOW, 0);
   if (root < 0)
     return root;
   char name[24];
   char *end = decimal(name, (u32)(clock_ns(0) / 1000000000ULL));
   *end = 0;
   for (u32 attempt = 0; attempt < 1000; ++attempt) {
-    rc = call4(N_mkdir, root, (long)name, 0700, 0);
+    rc = make_directory_mode(root, name, 0700);
     if (rc != -17)
       break;
     *end = '-';
     *decimal(end + 1, attempt + 1) = 0;
   }
-  long fd = rc < 0 ? rc : openat(root, name, RDONLY | DIRECTORY | NOFOLLOW, 0);
-  call4(N_close, root, 0, 0, 0);
+  long fd = rc < 0 ? rc : open_file(root, name, RDONLY | DIRECTORY | NOFOLLOW, 0);
+  close_file(root);
   return fd;
 }
 /* Converts v2 rings written for another device layout. Each old ring is
@@ -690,14 +691,14 @@ static int relayout_history(long dir, const struct target *want) {
           encode_record(&d[0], &to, tier, width, want->interval,
                         file + header + (u64)slot * bytes, bytes);
       ok = replace_ring(dir, tier, file, size, archive);
-      call4(N_unmap, (long)file, (long)size, 0, 0);
+      unmap_memory(file, size);
     }
     if (base)
-      call4(N_unmap, (long)base, (long)scratch, 0, 0);
+      unmap_memory(base, scratch);
     unmap_ring(&r);
     converted = ok ? converted + 1 : -1;
   }
   if (archive >= 0)
-    call4(N_close, archive, 0, 0, 0);
+    close_file(archive);
   return converted;
 }

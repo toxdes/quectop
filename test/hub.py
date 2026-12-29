@@ -15,6 +15,7 @@ import shlex
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -24,6 +25,7 @@ from noise.connection import NoiseConnection
 ROOT = Path(__file__).resolve().parent.parent
 TIERS = ('1h', '1d', '7d', '30d', '90d', '180d', '365d')
 RINGS = [f'{tier}.v2.bin' for tier in TIERS]
+LOOPBACK = 'lo0' if sys.platform == 'darwin' else 'lo'
 
 
 def fnv(data, value=2166136261):
@@ -55,6 +57,14 @@ def get(port, path, method='GET', headers=None):
     body = response.read()
     connection.close()
     return response.status, dict(response.getheaders()), body
+
+
+def get_half_closed(port, path):
+    """The reply to a client that finishes sending before it reads."""
+    with socket.create_connection(('127.0.0.1', port), timeout=5) as client:
+        client.sendall(f'GET {path} HTTP/1.1\r\nHost: x\r\n\r\n'.encode())
+        client.shutdown(socket.SHUT_WR)
+        return b''.join(iter(lambda: client.recv(65536), b''))
 
 
 def ring_geometry(data):
@@ -245,6 +255,8 @@ def check_http(hub, identity):
         alias.unlink()
         fifo.unlink()
     assert get(hub.http, '/', method='POST')[0] == 405
+    reply = get_half_closed(hub.http, '/app.js')
+    assert reply.endswith((ROOT / '.build' / 'app.js').read_bytes()), 'half-closed client dropped'
     with socket.create_connection(('127.0.0.1', hub.http)) as sock:
         sock.sendall(b'GET / HTTP/1.1\r\nX: ' + b'a' * 3000)
         assert read_exact(sock, 12) == b'HTTP/1.1 431'
@@ -269,6 +281,17 @@ def check_cors(command, directory, identity):
                 assert get(hub.http, path)[1]['Access-Control-Allow-Origin'] == origin, path
         finally:
             hub.stop()
+
+
+def check_full_table(command, root):
+    """64 hosts with the longest IDs, names and masks survive a restart."""
+    hub = Hub(command, root / 'full', http=False)
+    hub.directory.mkdir()
+    rows = [[f'{i:02}' + 'i' * 62, '0', 'n' * 64, '65535'] for i in range(64)]
+    (hub.directory / 'hosts.txt').write_text(''.join('\t'.join(row) + '\n' for row in rows))
+    hub.start()
+    assert hub.hosts() == rows, 'full host table truncated'
+    hub.stop()
 
 
 def check_floods(command, root):
@@ -383,7 +406,7 @@ def check_keys(command, probe_command, root, ring_headers):
         key_file.chmod(0o600)
         probe = subprocess.Popen(probe_command + [
             '--data-dir', str(root / 'keyed-probe'), '--interval-ms', '100', '--publish-ms', '200',
-            '--interface', 'lo', '--hub', f'127.0.0.1:{hub.probes}', '--key-file', str(key_file)],
+            '--interface', LOOPBACK, '--hub', f'127.0.0.1:{hub.probes}', '--key-file', str(key_file)],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
             wait(lambda: listed('phone'), 'probe with --key-file not accepted')
@@ -456,6 +479,38 @@ def check_protocol(hub, ring_headers, live):
 
     first, held = session()
     assert held == (0,) * 7, held
+    if sys.platform == 'darwin' and (hub.directory / 'h' / 'Python-Probe').exists():
+        assert get(hub.http, '/h/Python-Probe/' + RINGS[0])[0] == 404
+        alias = Probe(hub.probes, b'Python-Probe')
+        assert alias.handshake()
+        alias.send(2, b'\x00' + ring_headers[0])
+        assert closed(alias.sock), 'case alias reused another host directory'
+
+    def publish(probe, fields):
+        snapshot = bytearray(live)
+        cpu, = struct.unpack_from('<I', snapshot, 52)
+        drives, = struct.unpack_from('<H', snapshot, 126)
+        metadata, = struct.unpack_from('<I', snapshot, 144)
+        metrics, = struct.unpack_from('<I', snapshot, 60)
+        # Overall CPU through I/O pressure, OOM kills through temperature, swap activity, disks busy.
+        positions = [*range(8), *range(8 + drives, 12 + drives), metrics - drives - 1 - cpu, *range(8, 8 + drives)]
+        for i, position in enumerate(positions):
+            pos, bit = divmod(cpu + position, 8)
+            at = 160 + metadata + pos
+            snapshot[at] = (snapshot[at] & ~(1 << bit)) | (((fields >> min(i, 13)) & 1) << bit)
+        struct.pack_into('<I', snapshot, len(snapshot) - 4, fnv(snapshot[:-4]))
+        probe.send(5, bytes(snapshot))
+        path = hub.directory / 'h' / 'python-probe' / 'live.v2.bin'
+        wait(lambda: path.exists() and path.read_bytes() == snapshot, 'capability fixture not replicated')
+
+    def mask():
+        return next((int(row[3]) for row in hub.hosts()
+                     if row[0] == 'python-probe' and len(row) == 4), 0)
+
+    publish(first, 1 | (1 << 4) | (1 << 6) | (1 << 11))
+    wait(lambda: mask() & 0x184f == 0x844, 'steal, partial pressure and temperature missing')
+    publish(first, 1)
+    assert mask() & 0x184f == 0x844, 'one missed reading removed a sensor'
     points, width, record_bytes, header_bytes = ring_geometry(ring_headers[0])
     start = (int(time.time()) // width - 3) * width
     record = bytearray(record_bytes)
@@ -465,8 +520,17 @@ def check_protocol(hub, ring_headers, live):
     replica = hub.directory / 'h' / 'python-probe' / RINGS[0]
     stored = wait(lambda: records(replica.read_bytes()).get(start), 'record not stored')
     assert stored == (header_bytes + start // width % (points - 1) * record_bytes, bytes(record))
+    publish(first, 1 | (1 << 12))
+    wait(lambda: mask() & 0xd000 == 0x4000, 'swap activity without OOM kills or busy disks')
+    publish(first, 1 | (1 << 13))
+    busy = 0x8000 if struct.unpack_from('<H', live, 126)[0] else 0
+    wait(lambda: mask() & 0xd000 == 0x4000 | busy, 'busy disks missing')
     second, held = session()  # replaces the first stream of the same host
     assert held[0] == start and closed(first.sock)
+    publish(second, 0)
+    assert mask() & 0x184f == 0x844, 'initial counter baseline removed a sensor'
+    publish(second, 1 | (1 << 3))
+    wait(lambda: mask() & 0x184f == 1, 'new stream failed to relearn capabilities')
     damaged = bytearray(record)
     damaged[5] ^= 1
     second.send(4, b'\x00' + bytes(damaged))
@@ -548,7 +612,7 @@ def check_impostor(probe_command, root):
     listener = socket.create_server(('127.0.0.1', 0))
     probe = subprocess.Popen(probe_command + [
         '--data-dir', str(root / 'impostor-probe'), '--interval-ms', '100', '--publish-ms', '200',
-        '--interface', 'lo', '--hub', f'127.0.0.1:{listener.getsockname()[1]}', '--key-file', str(key_file)],
+        '--interface', LOOPBACK, '--hub', f'127.0.0.1:{listener.getsockname()[1]}', '--key-file', str(key_file)],
         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
         listener.settimeout(15)
@@ -659,11 +723,11 @@ def main():
         probe_data = root / 'probe'
         probe = subprocess.Popen(probe_command + [
             '--data-dir', str(probe_data), '--interval-ms', '100', '--publish-ms', '200',
-            '--interface', 'lo', '--hub', f'127.0.0.1:{hub.probes}'],
+            '--interface', LOOPBACK, '--hub', f'127.0.0.1:{hub.probes}'],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
             rows = wait(lambda: hub.alive() and [r for r in hub.hosts() if r[1] == '1'], 'probe not connected')
-            identity, _, name = rows[0]
+            identity, _, name = rows[0][:3]
             assert name == socket.gethostname()
             replica = hub.directory / 'h' / identity
             wait(lambda: (replica / 'live.v2.bin').exists() and (replica / 'disks.v2.bin').exists(),
@@ -720,14 +784,22 @@ def main():
                      'python-probe: live format version 3; this hub accepts 2; upgrade the hub'):
             assert f'quectop-hub: rejected device {line}\n' in log, (line, log)
         # Without --http the hub only maintains files; hosts.txt survives restarts.
+        with (hub.directory / 'hosts.txt').open('a') as index:
+            index.write('bad\nerror\t1\tbad-mask\toops\nlegacy\t1\told\npartial\t0\tcut')
         restarted = Hub(hub_command, hub.directory, http=False)
         restarted.start()
-        assert {row[0]: row[1:] for row in restarted.hosts()}[identity] == ['0', name], 'stored hosts listed offline'
+        restored = {row[0]: row[1:] for row in restarted.hosts()}
+        assert restored['legacy'] == ['0', 'old']
+        assert not restored.keys() & {'bad', 'error', 'partial'}
+        offline = restored[identity]
+        assert offline[:2] == ['0', name], 'stored hosts listed offline'
+        assert int(offline[2]) & 256, 'network capability survives hub restart'
         check_static_server(hub.directory, identity)
         restarted.stop()
         check_cors(hub_command, hub.directory, identity)
         check_replica_io(hub_command, root, ring_headers, local_live)
         check_keys(hub_command, probe_command, root, ring_headers)
+        check_full_table(hub_command, root)
         check_floods(hub_command, root)
         check_impostor(probe_command, root)
     print('hub: replication, snapshots, resume after hub restart, built-in static serving and path '

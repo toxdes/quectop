@@ -32,7 +32,7 @@ struct greeting {
   u8 enrolling, invitation[32];
   u32 publish_ms;
   u8 id_bytes, name_bytes;
-  char id[HOST_ID_MAX], name[HOST_NAME_MAX];
+  char id[HOST_ID_MAX], name[PROBE_NAME_MAX];
 };
 struct probe {
   long fd;
@@ -43,6 +43,7 @@ struct probe {
   u8 rings; /* tiers whose RING arrived */
   u8 scan_tier;
   u8 phase; /* PHASE_* */
+  u16 observed;
   struct noise_cipher send, receive;
   u64 last_ns; /* accept time until the first authenticated frame */
   u64 frame_deadline, resume_deadline;
@@ -61,12 +62,12 @@ static u64 probe_deadline(const struct probe *a) {
 }
 
 static void close_probe(struct probe *a) {
-  call4(N_close, a->fd, 0, 0, 0);
+  close_socket(a->fd);
   for (u32 i = 0; i < TIERS; ++i)
     if (a->rings >> i & 1)
-      call4(N_close, a->ring[i].fd, 0, 0, 0);
+      close_file(a->ring[i].fd);
   crypto_wipe(a->greeting, sizeof(*a->greeting));
-  call4(N_unmap, (long)a->greeting, PROBE_MAPPING, 0, 0);
+  unmap_memory(a->greeting, PROBE_MAPPING);
   int listed = a->host && a->host->probe == a;
   if (listed)
     a->host->probe = 0;
@@ -76,7 +77,7 @@ static void close_probe(struct probe *a) {
     write_hosts();
 }
 static void accept_probe(long listener) {
-  long fd = call4(N_accept, listener, 0, 0, 0x80800); /* NONBLOCK|CLOEXEC */
+  long fd = accept_socket(listener);
   if (fd < 0)
     return;
   /* When full, the oldest unproven connection gives up its slot. */
@@ -85,15 +86,15 @@ static void accept_probe(long listener) {
     if (probes[i].fd < 0 ||
         (!probes[i].host && (!a || probes[i].last_ns < a->last_ns)))
       a = &probes[i];
-  long mapped = a ? call6(N_mmap, 0, PROBE_MAPPING, 3, 0x22, -1, 0) : -1;
-  if ((unsigned long)mapped >= (unsigned long)-4095) {
-    call4(N_close, fd, 0, 0, 0);
+  void *mapped = a ? (void *)map_bytes(PROBE_MAPPING) : 0;
+  if (!mapped) {
+    close_socket(fd);
     return;
   }
   if (a->fd >= 0)
     close_probe(a);
   a->fd = fd;
-  a->greeting = (struct greeting *)mapped;
+  a->greeting = mapped;
   a->buffer = (u8 *)(a->greeting + 1);
   a->timeout_ms = HELLO_TIMEOUT_MS;
   a->last_ns = clock_ns(1);
@@ -113,11 +114,15 @@ static void log_rejected(const struct greeting *g, const char *reason) {
     minute = now, lines = 0;
   if (lines++ >= 60)
     return;
+#ifdef __APPLE__ /* launchd never rotates the log */
+  if (seek_file(2, 0, SEEK_END) > (10 << 20))
+    return;
+#endif
   char line[160 + HOST_ID_MAX], *p = append(line, PROGRAM_NAME ": rejected device ");
   memcpy(p, g->id, g->id_bytes);
   p = append(p + g->id_bytes, reason);
   *p++ = '\n';
-  call4(N_write, 2, (long)line, (unsigned long)(p - line), 0);
+  os_write(2, line, (unsigned long)(p - line));
 }
 /* Accepts a version in [oldest, newest]; logs which side needs an upgrade. */
 static int supported(const struct greeting *g, const char *what, u32 version,
@@ -173,7 +178,7 @@ static int on_handshake(struct probe *a, u8 *p, u32 bytes) {
   memcpy(g->name, payload + 5, name_bytes);
   g->name_bytes = (u8)name_bytes;
   u8 secret[NOISE_KEY], reply[MESSAGE_HEADER + NOISE_HANDSHAKE_MIN];
-  if (call4(N_getrandom, (long)secret, NOISE_KEY, 0, 0) != NOISE_KEY)
+  if (random_bytes(secret, NOISE_KEY) != NOISE_KEY)
     return 0;
   u32 n = noise_write(&g->handshake, secret, 0, 0, reply + MESSAGE_HEADER);
   crypto_wipe(secret, sizeof(secret));
@@ -184,7 +189,7 @@ static int on_handshake(struct probe *a, u8 *p, u32 bytes) {
   reply[1] = (u8)(n >> 8);
   a->phase = PHASE_SEALED;
   /* A fresh socket always has room for message 2. */
-  return call6(N_send, a->fd, (long)reply, sizeof(reply), SEND_FLAGS, 0, 0) ==
+  return send_socket(a->fd, reply, sizeof(reply)) ==
          sizeof(reply);
 }
 /* The first frame that opens proves the device holds the transport keys. */
@@ -253,7 +258,7 @@ static int ring_matches(const struct ring *r, const u8 *header, u64 size) {
 static int prepare_ring(struct ring *r, long dir, const char *name,
                         const u8 *header, u64 size) {
   int mode = 0644;
-  r->fd = openat(dir, name, RDWR | NONBLOCK | NOFOLLOW, 0);
+  r->fd = open_file(dir, name, RDWR | NONBLOCK | NOFOLLOW, 0);
   if (r->fd >= 0) {
     u32 links;
     mode = regular_file(r->fd, &links);
@@ -262,7 +267,7 @@ static int prepare_ring(struct ring *r, long dir, const char *name,
       r->scan_at = r->header_bytes;
       return 1;
     }
-    call4(N_close, r->fd, 0, 0, 0);
+    close_file(r->fd);
     if (same)
       return 0;
   } else if (r->fd != -2) { /* ENOENT */
@@ -278,7 +283,7 @@ static int prepare_ring(struct ring *r, long dir, const char *name,
   if (!publish_output(dir, temporary, name, fd, complete))
     return 0;
   r->newest = 0;
-  r->fd = openat(dir, name, RDWR | NONBLOCK | NOFOLLOW, 0);
+  r->fd = open_file(dir, name, RDWR | NONBLOCK | NOFOLLOW, 0);
   return r->fd >= 0;
 }
 
@@ -375,7 +380,7 @@ static int resume_probe(struct probe *a) {
     store_le32(resume + FRAME_HEADER + 4 * i, a->ring[i].newest);
   noise_seal(&a->send, 0, 0, resume, RESUME_BYTES);
   /* The socket still has room: the hub sent only message 2 before. */
-  return call6(N_send, a->fd, (long)reply, sizeof(reply), SEND_FLAGS, 0, 0) ==
+  return send_socket(a->fd, reply, sizeof(reply)) ==
          sizeof(reply);
 }
 static int on_record(struct probe *a, const u8 *p, u32 bytes) {
@@ -422,10 +427,65 @@ static int compatible_live(const struct probe *a, const u8 *p, u32 bytes) {
   if (pending > (capacity ? capacity : 1))
     return 0;
   at += pending * a->ring[0].record_bytes;
-  return at < bytes - 4 && p[at] <= HOST_NAME_MAX && at + 1 + p[at] <= bytes - 4 &&
+  return at < bytes - 4 && p[at] <= PROBE_NAME_MAX && at + 1 + p[at] <= bytes - 4 &&
          load_le32(p + 148) <= 65535;
 }
 
+/* Metric mask in hosts.txt. Bits 1 to 3 are CPU, memory and I/O pressure.
+ * Sensor bits come from live validity, the others from the layout. */
+enum {
+  CAP_IOWAIT = 1, CAP_PRESSURE = 2, CAP_LIVE = 16, CAP_SWAP = 32,
+  CAP_TEMPERATURE = 64, CAP_FREQUENCY = 128, CAP_NETWORK = 256,
+  CAP_SERVICES = 512, CAP_DISKS = 1024, CAP_STEAL = 2048,
+  CAP_OOM = 4096, CAP_DRIVES = 8192, CAP_SWAP_ACTIVITY = 16384,
+  CAP_BUSY = 32768,
+  CAP_SENSORS = CAP_IOWAIT | 7 * CAP_PRESSURE | CAP_TEMPERATURE | CAP_STEAL |
+                CAP_OOM | CAP_SWAP_ACTIVITY | CAP_BUSY
+};
+static void update_capabilities(struct probe *a, int live, const u8 *p) {
+  struct host *h = a->host;
+  u16 mask = h->capabilities;
+  if (live) {
+    /* Validity from overall to the first disks' busy share, then from OOM
+     * kills to temperature, then swap activity; see struct shape. */
+    const struct shape *s = &a->layout.shape;
+    u32 cpu = s->cores, oom = cpu + 8 + s->drives,
+        disks = s->drives < 16 ? s->drives : 16,
+        swap = shape_small(s) + shape_rates(s) - 1;
+    const u8 *valid = p + LIVE_HEADER_BYTES + a->layout.metadata_bytes;
+    u32 first = load_le32(valid + cpu / 8) >> (cpu % 8),
+        last = load_le32(valid + oom / 8) >> (oom % 8);
+    /* Carry the old sensor set through the initial counter baseline, then
+     * remember successful measurements across gaps in this stream. */
+    if (first & 1)
+      a->observed |= CAP_LIVE;
+    a->observed |= (first >> 3 & 1) | (first >> 5 & 7) * CAP_PRESSURE |
+                   (first >> 4 & 1) * CAP_STEAL | (last & 1) * CAP_OOM |
+                   (last >> 3 & 1) * CAP_TEMPERATURE |
+                   (valid[swap / 8] >> (swap % 8) & 1) * CAP_SWAP_ACTIVITY |
+                   ((first >> 8 & ((1U << disks) - 1)) != 0) * CAP_BUSY;
+    mask = (mask & CAP_DISKS) | a->observed | CAP_LIVE;
+    if (!(a->observed & CAP_LIVE))
+      mask |= h->capabilities & CAP_SENSORS;
+    if (load_le32(p + 128) || load_le32(p + 132))
+      mask |= CAP_SWAP;
+    if (a->layout.shape.frequencies)
+      mask |= CAP_FREQUENCY;
+    if (a->layout.shape.interfaces)
+      mask |= CAP_NETWORK;
+    if (a->layout.shape.drives)
+      mask |= CAP_DRIVES;
+    if (load_le32(p + 148))
+      mask |= CAP_SERVICES;
+  } else if (load_le32(p + 20))
+    mask |= CAP_DISKS;
+  else if (!load_le32(p + 24))
+    mask &= ~CAP_DISKS;
+  if (mask != h->capabilities) {
+    h->capabilities = mask;
+    write_hosts();
+  }
+}
 static int on_snapshot(struct probe *a, u8 type, const u8 *p, u32 bytes) {
   int live = type == FRAME_LIVE;
   if (a->resume_deadline || bytes < (live ? LIVE_HEADER_BYTES : 28) + 4 ||
@@ -449,6 +509,7 @@ static int on_snapshot(struct probe *a, u8 type, const u8 *p, u32 bytes) {
   const char *temporary = live ? "." LIVE_FILE ".tmp" : "." DISKS_FILE ".tmp";
   if (!replace_file(a->host->dir, temporary, live ? LIVE_FILE : DISKS_FILE, p, bytes))
     return replica_failed(a, ": cannot publish replica snapshot. Will retry.");
+  update_capabilities(a, live, p);
   return 1;
 }
 static int on_frame(struct probe *a, u8 type, const u8 *p, u32 bytes) {
@@ -479,7 +540,7 @@ static int on_message(struct probe *a, u8 *m, u32 bytes) {
     if (bytes == 32 + NOISE_TAG && claim_device(a->greeting, m)) {
       u8 ack[3 + NOISE_TAG] = {1 + NOISE_TAG, 0, 1};
       noise_seal(&a->send, 0, 0, ack + 2, 1);
-      call6(N_send, a->fd, (long)ack, sizeof(ack), SEND_FLAGS, 0, 0);
+      send_socket(a->fd, ack, sizeof(ack));
     }
     crypto_wipe(m, bytes);
     return 0;
@@ -494,7 +555,7 @@ static int message_size_ok(u8 phase, u32 bytes) {
     return bytes >= 7 && bytes <= 6 + HOST_ID_MAX;
   if (phase == PHASE_HANDSHAKE)
     return bytes >= NOISE_HANDSHAKE_MIN + 5 &&
-           bytes <= NOISE_HANDSHAKE_MIN + 5 + HOST_NAME_MAX;
+           bytes <= NOISE_HANDSHAKE_MIN + 5 + PROBE_NAME_MAX;
   return bytes >= FRAME_HEADER + NOISE_TAG;
 }
 static void read_probe(struct probe *a) {
@@ -503,8 +564,7 @@ static void read_probe(struct probe *a) {
     close_probe(a);
     return;
   }
-  long n = call4(N_read, a->fd, (long)(a->buffer + a->have),
-                 PROBE_BUFFER - a->have, 0);
+  long n = read_socket(a->fd, (a->buffer + a->have), PROBE_BUFFER - a->have);
   if (n == -4 || n == -11)
     return;
   if (n <= 0) {
@@ -535,5 +595,5 @@ static void read_probe(struct probe *a) {
     a->frame_deadline = 0;
   else if (at || !a->frame_deadline)
     a->frame_deadline = now + FRAME_TIMEOUT_NS;
-  memcpy(a->buffer, a->buffer + at, a->have); /* forward copy; dst < src */
+  move_bytes(a->buffer, a->buffer + at, a->have);
 }

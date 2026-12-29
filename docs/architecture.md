@@ -29,36 +29,38 @@ This design limits the effect of outages. While the network or the hub is unavai
 
 ## Runtime environment
 
-Both binaries call the Linux kernel directly through `linux.h` and do not use a C library. `start.S` and `boot.c` replace the C runtime startup code. `runtime.h` supplies the few helpers that libc would otherwise provide.
+The compiler selects the platform in `platform.h`. On Linux both binaries call the kernel directly through `linux.h`. `start.S` and `boot.c` replace the C runtime startup code. `runtime.h` supplies the few helpers that libc would otherwise provide.
+
+The experimental [macOS build](how-to/macos.md) uses libSystem, Mach, BSD sockets and `poll`. Only the probe links IOKit and CoreFoundation. On Apple Silicon it resolves IOReport at runtime for CPU clocks. Darwin source files live under `darwin/`. The platform-specific samplers feed the same encoders, and the hub infers available metrics from the snapshots it receives.
 
 ### Reasons for avoiding libc
 
-Without libc, the binaries are fully static. They run on any system with Linux 5.1 or later and do not depend on installed library versions. To measure the sizes, run `make && ls -l quectop quectop-hub`.
+Without libc, the Linux binaries are fully static. They run on any system with Linux 5.1 or later and do not depend on installed library versions. To measure the sizes, run `make && ls -l quectop quectop-hub`.
 
 The disadvantage is that each system call needs a number for each architecture, and the numbers differ between AMD64, ARM64, and ARMv6. `test/abi.py` checks core runtime calls on all three architectures. The architecture is selected at compile time, so the 64-bit binaries contain no ARM32 code.
 
 ### Managed services
 
-`cli.h` separates short administration commands from foreground monitoring. `manager.h` runs the installed service manager with fixed paths and arguments. System commands use a fixed environment. The service runs as a separate unprivileged account. There is no management socket.
+`cli.h` separates short administration commands from foreground monitoring. `manager.h` runs the installed service manager with fixed paths and arguments: systemd or OpenRC on Linux and launchd on macOS (`darwin/launchd.h`). System commands use a fixed environment. The service runs as a separate unprivileged account. There is no management socket.
 
-`admin_io.h` serializes changes with a private lock. Individual settings and registry updates use a temporary file, `fsync`, rename and directory sync. `enroll.h` handles the bounded device registry. A managed process holds a read lock on byte 1 of its settings file. It locks byte 0 when the hub is listening or the probe has received RESUME. The CLI checks these locks without polling inside the monitor or writing heartbeat files.
+`admin_io.h` serializes changes with a private lock. Individual settings and registry updates use a temporary file, `fsync`, rename and directory sync. `enroll.h` handles the bounded device registry. A managed process holds a read lock on byte 1 of its settings file. It locks byte 0 when the hub is listening or the probe has received RESUME. The CLI checks these locks without polling inside the monitor or writing heartbeat files. `linux_admin.h` and `darwin/admin.h` supply accounts, permissions and prompts.
 
 ### Memory
 
-The probe determines the device layout once at startup, in `topology.h`, and then allocates one arena of the required size. Normal sampling performs no allocations. Reads from `/proc` and `/sys` share one scratch buffer, and file descriptors stay open between samples.
+The probe determines the device layout once at startup in `topology.h` and allocates one arena of the required size. Normal Linux sampling performs no allocations. Reads from `/proc` and `/sys` share one scratch buffer, and file descriptors stay open between samples. On Darwin, Mach supplies a CPU buffer to release after each sample. The probe reuses its interface buffer until it needs more space.
 
 ### Concurrency
 
-Each program runs a single thread with one event loop:
+Each program runs one event loop using `ppoll` on Linux and `poll` on macOS.
 
-- The probe sleeps until its next sample on an absolute monotonic timer. With `--hub`, it waits in `ppoll` on one nonblocking socket instead.
-- The hub waits in one `ppoll` call on all probe and HTTP connections.
+- The probe sleeps until its next sample. With `--hub`, it polls one nonblocking socket until the same deadline.
+- The hub polls all probe and HTTP connections together.
 
 ## Sampling
 
 At every `--interval-ms`, `main.c` runs these steps:
 
-1. `collect` (`sampling.h`, `proc.h`) reads the counters from `/proc` and `/sys` and converts them to fixed-precision values.
+1. `collect` (`sampling.h`) reads the counters from `/proc` and `/sys` on Linux (`proc.h`), or from Mach and `sysctl` on macOS (`darwin/sampling.h`), and converts them to fixed-precision values.
 2. `update_tiers` (`history.h`) adds the sample to the open window of each of the seven ranges: 1 hour, 1 day, 7, 30, 90, 180, and 365 days. Each window keeps the mean, the maximum, and the time of the maximum. Memory, swap, temperature, and frequency also keep the minimum. A 1h window that holds one sample keeps only the mean. The raw sample is then discarded.
 3. A window that closes becomes one fixed-size record. The record is written to the slot that its start time selects, so the file needs no write cursor. The 1h range batches its records into writes of about 1 KiB.
 4. At every `--publish-ms`, the probe writes `live.v2.bin` atomically. The snapshot holds the latest sample, the open windows, the 1h records not yet written, and the service figures. In the same step, the probe checks for mount changes (`disks.h`) and queries services (`services.h`).
@@ -113,7 +115,7 @@ Every connection uses the [Noise](https://noiseprotocol.org/) handshake `Noise_N
 - Managed hubs require a device key on every interface. A foreground hub accepts unkeyed probes only on loopback and only when the keys file is absent.
 - Both programs refuse key files that other users can read.
 - The hub has fixed limits: 64 probes, 32 HTTP clients, and 10 s to complete a handshake.
-- The binaries are static position-independent executables, with address space layout randomization, read-only relocations, and stack protection.
+- The Linux binaries are static position-independent executables, with address space layout randomization, read-only relocations, and stack protection.
 
 ### Known limitations
 
