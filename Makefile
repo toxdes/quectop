@@ -26,8 +26,10 @@ else ifneq (,$(filter windows-%,$(TARGET)))
 EXE = .exe
 # Only Linux calls some shared helpers.
 # Without -fdata-sections, which makes ld store zeroed buffers in the file.
+# From subsystem 6.3 on, Windows refuses programs without a load configuration,
+# which ld does not write (0xC000007B). Wine starts them.
 CFLAGS := -Oz -Wno-unused-function $(filter-out -Os -fpie -fdata-sections,$(CFLAGS))
-LDFLAGS = -nostdlib -nostartfiles -Wl,-e,entry,--gc-sections,-s,--dynamicbase,--high-entropy-va,--nxcompat,--no-insert-timestamp,--subsystem,console,--major-os-version=10,--minor-os-version=0,--major-subsystem-version=10,--minor-subsystem-version=0
+LDFLAGS = -nostdlib -nostartfiles -Wl,-e,entry,--gc-sections,-s,--dynamicbase,--high-entropy-va,--nxcompat,--no-insert-timestamp,--subsystem,console,--major-os-version=10,--minor-os-version=0,--major-subsystem-version=6,--minor-subsystem-version=2
 PROBE_LIBS = -lntdll -lkernel32 -lws2_32 -liphlpapi -lbcryptprimitives -lgcc
 HUB_LIBS = $(PROBE_LIBS)
 PLATFORM_HEADERS = $(wildcard windows/*.h)
