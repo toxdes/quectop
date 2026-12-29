@@ -728,7 +728,7 @@ def main():
         try:
             rows = wait(lambda: hub.alive() and [r for r in hub.hosts() if r[1] == '1'], 'probe not connected')
             identity, _, name = rows[0][:3]
-            assert name == socket.gethostname()
+            assert name == socket.gethostname()[:64], (name, socket.gethostname())
             replica = hub.directory / 'h' / identity
             wait(lambda: (replica / 'live.v2.bin').exists() and (replica / 'disks.v2.bin').exists(),
                  'snapshots not replicated')

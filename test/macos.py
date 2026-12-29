@@ -13,7 +13,6 @@ import subprocess
 import time
 
 import managed
-from startup import first_port
 from verify import FILES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -127,7 +126,7 @@ def exercise(system: bool) -> None:
             admin("quectop", "up", "--stdin", ok=False)
             admin("quectop-hub", "up", "--probes", "invalid", ok=False)
             accounts = check_accounts()
-        managed.exercise(admin, first_port(), state["quectop"] / FILES[0],
+        managed.exercise(admin, state["quectop"] / FILES[0],
                          settings["quectop"] / ".keys", read, connected)
         assert not any(map(os.path.lexists, plists)) and not any(job(domain, n) for n in ACCOUNTS)
         admin("quectop-hub", "up")  # Reuses the saved settings and the account.

@@ -187,8 +187,10 @@ def check_prompt(probe, env):
                                   preexec_fn=lambda: os.login_tty(slave),
                                   pass_fds=(slave,)) as child:
                 try:
-                    assert select.select([master], [], [], 5)[0]
-                    assert b"Device credential" in os.read(master, 256)
+                    prompt = b""
+                    while b"Device credential" not in prompt:
+                        assert select.select([master], [], [], 5)[0], prompt
+                        prompt += os.read(master, 256)
                     assert not termios.tcgetattr(master)[3] & termios.ECHO
                     if interrupt:
                         child.send_signal(signal.SIGINT)

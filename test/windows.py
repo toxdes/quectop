@@ -260,7 +260,7 @@ def check_managed(probe: Path, hub: Path, root: Path) -> None:
             assert "Users" not in rights and "Everyone" not in rights, rights
 
     try:
-        managed.exercise(admin, first_port(), homes[0] / "data" / FILES[0], homes[0] / ".keys",
+        managed.exercise(admin, homes[0] / "data" / FILES[0], homes[0] / ".keys",
                          connected=connected, newline=b"\r\n")
     finally:
         for binary in (probe, hub):

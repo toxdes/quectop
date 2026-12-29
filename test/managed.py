@@ -2,18 +2,27 @@
 
 import http.client
 from pathlib import Path
+import socket
 import time
 from typing import Callable
 
 
-def exercise(admin: Callable[..., bytes], port: int, history: Path, key: Path,
+def free_ports() -> tuple[int, int]:
+    """macOS keeps a closed port from other accounts for a while, so take fresh ones."""
+    with socket.socket() as first, socket.socket() as second:
+        first.bind(("127.0.0.1", 0))
+        second.bind(("127.0.0.1", 0))
+        return first.getsockname()[1], second.getsockname()[1]
+
+
+def exercise(admin: Callable[..., bytes], history: Path, key: Path,
              read: Callable[[Path], bytes] = Path.read_bytes,
              connected: Callable[[], None] = lambda: None, newline: bytes = b"\n") -> None:
     """Set up a hub and a probe, enroll, change, revoke and stop them.
 
     admin(program, *args, ok=True, data=b"") runs a command and returns its output.
     connected() makes further checks while both services run."""
-    web = port + 1
+    port, web = free_ports()
 
     def request(path: str, method: str = "GET", body: bytes | None = None, **headers):
         connection = http.client.HTTPConnection("127.0.0.1", web, timeout=5)
