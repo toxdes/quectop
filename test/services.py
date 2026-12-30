@@ -100,7 +100,7 @@ def main() -> None:
             runner = ["qemu-aarch64"]
         flags += ["-DQUECTOP_TEST_FREESTANDING", "-fno-stack-protector", "-fno-pie",
                   "-ffunction-sections", "-fdata-sections"]
-        sources += [str(ROOT / "boot.c"), str(ROOT / "arm.c"), str(ROOT / "start.S")]
+        sources += [str(ROOT / "linux/boot.c"), str(ROOT / "linux/arm.c"), str(ROOT / "linux/start.S")]
         linking = ["-nostdlib", "-static", "-Wl,-no-pie,--gc-sections,--build-id=none,-z,noexecstack"]
     with tempfile.TemporaryDirectory(prefix="quectop-services-") as temporary:
         root = Path(temporary)
@@ -160,6 +160,13 @@ def main() -> None:
         subprocess.run(["bun", str(ROOT / "test/services.js"), str(fixture)], cwd=ROOT, check=True)
         subprocess.run(["bun", str(ROOT / "test/frontend.js"), str(fixture)], cwd=ROOT,
                        env=dict(os.environ, QUECTOP_TEST_SERVICES="1"), check=True)
+        # macOS reports CPU use and RSS alone, in the same entry.
+        name = b"user/homebrew.mxcl.example"
+        entry = bytes([len(name), 2 | 16 | 32 | 128]) + name + bytes([64, 65, 125, 64])
+        live = live[:-len(result.stdout)] + entry
+        snapshot.write_bytes(live + struct.pack("<I", fnv(live)))
+        subprocess.run(["bun", str(ROOT / "test/frontend.js"), str(fixture)], cwd=ROOT,
+                       env=dict(os.environ, QUECTOP_TEST_SERVICES="rss"), check=True)
     print(f"{args.target}: systemd framing, OpenRC states, descendant totals, duplicate PIDs, missing/partial data and RSS fallback passed")
 
 

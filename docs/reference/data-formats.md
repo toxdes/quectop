@@ -34,7 +34,7 @@ Here, `N` is the CPU count, `F` the number of frequency policies, `I` the interf
 | 4 | OOM kills | 4 | Count, saturating at 15. A record stores the window total. |
 | 5 | Memory used, then swap used | 10 | 0.1% steps |
 | 6 | Temperature | 12 | 0.1 °C steps, biased by 2048 |
-| 7 | `F` frequencies | `W` | MHz. `W` is 1–16, from the highest `cpuinfo_max_freq`. |
+| 7 | `F` frequencies | `W` | MHz. `W` is 1–16, from the highest `cpuinfo_max_freq` or Apple Silicon frequency table entry. |
 | 8 | Receive, then transmit, for each interface | 14 | 10-bit mantissa (0–999), 2-bit decimal count (0–2), and 2-bit unit (B, KB, MB, or GB) |
 | 9 | Read, then write, for each disk | 14 | As order 8 |
 | 10 | Swap activity, in and out together | 14 | As order 8 |
@@ -51,7 +51,7 @@ The minimum set covers only memory, swap, temperature, and frequencies. It takes
 Device metadata follows each file header. The probe compares it byte for byte on restart.
 
 1. CPU IDs, each `id_bits` wide. `id_bits` is the smallest width that holds the highest ID.
-2. `F` pairs of the policy's first CPU ID (`id_bits`) and a 1-bit source flag. The flag is `1` for `cpuinfo_cur_freq` and `0` for `stats/time_in_state` or `scaling_cur_freq`.
+2. `F` pairs of the policy's first CPU ID (`id_bits`) and a 1-bit source flag. The flag is `1` for `cpuinfo_cur_freq` and `0` for `stats/time_in_state` or `scaling_cur_freq`. Apple Silicon has one pair per core and sets the flag to `1`.
 3. Padding to a byte.
 4. `I` interface names, each a `u8` length (1–15) and the name bytes.
 5. `D` disk names, each a `u8` length (1–31) and the name bytes.
@@ -137,6 +137,8 @@ The payload holds these fields, in order:
 7. FNV-1a over the whole file.
 
 ### Service entries
+
+macOS uses `user/LABEL` or `system/LABEL` as the name. Linux service names cannot contain a slash. On macOS and Windows, RSS and CPU use cover the main process and its descendants, and uptime is always the age of the main process. Windows also reports USS. Cgroup memory and the other detail fields are absent.
 
 | Field | Encoding |
 | --- | --- |

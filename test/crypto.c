@@ -1,7 +1,7 @@
 /* Freestanding driver for test/crypto.py: one "op hex..." line in, one line out;
  * "-" is an empty field. Built with the product's flags and runtime. */
 #define PROGRAM_NAME "crypto"
-#include "../linux.h"
+#include "../linux/runtime.h"
 #include "../protocol.h"
 #include "../runtime.h"
 #include "../noise.h"

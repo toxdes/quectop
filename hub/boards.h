@@ -8,7 +8,7 @@ static u32 received, expected;
 
 static void cancel_upload(struct client *c) {
   if (c == writer) {
-    call4(N_unmap, (long)upload, expected, 0, 0);
+    unmap_memory(upload, expected);
     writer = 0;
   }
 }
@@ -16,12 +16,12 @@ static void finish_upload(struct client *c) {
   if (received != expected)
     return;
   long fd =
-      openat(registry_dir, "boards.v1.bin", RDONLY | NOFOLLOW | NONBLOCK, 0);
+      open_file(registry_dir, "boards.v1.bin", RDONLY | NOFOLLOW | NONBLOCK, 0);
   u8 old[4] = {0};
   int valid = fd == -2 || (fd >= 0 && regular_file(fd, 0) >= 0 &&
-                           call4(N_read, fd, (long)old, 4, 0) == 4);
+                           os_read(fd, old, 4) == 4);
   if (fd >= 0)
-    call4(N_close, fd, 0, 0, 0);
+    close_file(fd);
   u32 rev = load_le32(old);
   const char *status = "200 OK";
   if (session_role(c->buffer) != ROLE_ADMIN)
@@ -40,7 +40,7 @@ static void finish_upload(struct client *c) {
 }
 static void read_upload(struct client *c) {
   long n =
-      call4(N_read, c->fd, (long)(upload + received), expected - received, 0);
+      read_socket(c->fd, upload + received, expected - received);
   if (n == -4 || n == -11)
     return;
   if (n <= 0) {
@@ -53,7 +53,7 @@ static void read_upload(struct client *c) {
 static void boards_request(struct client *c, u32 start) {
   if (prefix(c->buffer, "GET /boards.bin ")) {
     long fd =
-        openat(registry_dir, "boards.v1.bin", RDONLY | NOFOLLOW | NONBLOCK, 0);
+        open_file(registry_dir, "boards.v1.bin", RDONLY | NOFOLLOW | NONBLOCK, 0);
     if (fd == -2) {
       respond(c, "200 OK", "application/octet-stream", 0, 0);
       return;
@@ -61,7 +61,7 @@ static void boards_request(struct client *c, u32 start) {
     i64 size = fd >= 0 && regular_file(fd, 0) >= 0 ? seek_file(fd, 0, 2) : -1;
     if (size < 4 || size > BOARD_LIMIT) {
       if (fd >= 0)
-        call4(N_close, fd, 0, 0, 0);
+        close_file(fd);
       respond(c, "500 Internal Server Error", 0, 0, 1);
       return;
     }
@@ -80,12 +80,11 @@ static void boards_request(struct client *c, u32 start) {
     respond(c, "400 Bad Request", 0, 0, 1);
     return;
   }
-  long ptr = call6(N_mmap, 0, (long)n, 3, 0x22, -1, 0);
-  if ((unsigned long)ptr >= (unsigned long)-4095) {
+  upload = (u8 *)map_bytes((unsigned long)n);
+  if (!upload) {
     respond(c, "503 Service Unavailable", 0, 0, 1);
     return;
   }
-  upload = (u8 *)ptr;
   expected = (u32)n;
   received = c->have - start;
   writer = c;

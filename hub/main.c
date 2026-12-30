@@ -1,12 +1,12 @@
 /* quectop-hub: receives probe streams and keeps DATA a static site: the
  * dashboard, hosts.txt and each host's replica files. Any static server can
  * serve DATA; --http adds a built-in one. Single-threaded, nonblocking. */
-#include "../linux.h"
+#include "../platform.h"
 #define PROGRAM_NAME "quectop-hub"
 #include "../protocol.h"
 #include "../.build/assets.h"
 
-static char input[4096]; /* data directory path scratch */
+static ALIGNED_INPUT char input[4096]; /* data directory path scratch */
 
 #include "../runtime.h"
 #include "../layout.h"
@@ -20,8 +20,10 @@ static char input[4096]; /* data directory path scratch */
 #include "registry.h"
 #include "keys.h"
 #include "intake.h"
+#ifdef __linux__ /* v1 never shipped elsewhere */
 #include "../convert.h"
 #include "upgrade.h"
+#endif
 #include "http.h"
 
 extern const u8 asset_style[], asset_style_end[], asset_app[], asset_app_end[],
@@ -37,18 +39,18 @@ static void install_assets(void) {
   } assets[] = {{".style.css.tmp", "style.css", asset_style, asset_style_end},
                 {".app.js.tmp", "app.js", asset_app, asset_app_end},
                 {".index.html.tmp", "index.html", asset_index, asset_index_end}};
-  long fd = openat(data_fd, ".assets.revision", RDONLY | NOFOLLOW, 0);
-  long n = fd < 0 ? 0 : call4(N_read, fd, (long)input, sizeof(revision), 0);
+  long fd = open_file(data_fd, ".assets.revision", RDONLY | NOFOLLOW, 0);
+  long n = fd < 0 ? 0 : os_read(fd, input, sizeof(revision));
   if (fd >= 0)
-    call4(N_close, fd, 0, 0, 0);
+    close_file(fd);
   int current = n == sizeof(revision) - 1;
   for (u32 i = 0; current && i < sizeof(revision) - 1; ++i)
     current = input[i] == revision[i];
   for (u32 i = 0; current && i < 3; ++i) {
-    fd = openat(data_fd, assets[i].name, RDONLY | NOFOLLOW, 0);
+    fd = open_file(data_fd, assets[i].name, RDONLY | NOFOLLOW, 0);
     current = fd >= 0;
     if (fd >= 0)
-      call4(N_close, fd, 0, 0, 0);
+      close_file(fd);
   }
   if (current)
     return;
@@ -69,23 +71,37 @@ static long listen_on(const char *spec, const char *what, struct endpoint *at) {
   struct endpoint e;
   if (!parse_endpoint(spec, &e))
     fail(what);
-  long fd = call4(N_socket, e.family, SOCKET_STREAM, 0, 0);
-  if (fd == -97 && unspecified(&e)) { /* EAFNOSUPPORT: without IPv6, [::] is 0.0.0.0 */
+  long fd = open_socket(e.family, SOCKET_STREAM);
+  if (fd == NO_FAMILY && unspecified(&e)) { /* without IPv6, [::] is 0.0.0.0 */
     e.family = 2;
-    fd = call4(N_socket, 2, SOCKET_STREAM, 0, 0);
+    fd = open_socket(2, SOCKET_STREAM);
   }
   check(fd, "cannot create socket");
   if (at)
     *at = e;
-  int one = 1, zero = 0; /* SOL_SOCKET, SO_REUSEADDR: restart without TIME_WAIT delay */
-  call6(N_setsockopt, fd, 1, 2, (long)&one, sizeof(one), 0);
-  if (e.family == IPV6) /* IPPROTO_IPV6, IPV6_V6ONLY off: [::] also takes IPv4 */
-    call6(N_setsockopt, fd, 41, 26, (long)&zero, sizeof(zero), 0);
-  check(call4(N_bind, fd, (long)&e, endpoint_bytes(&e), 0), "cannot bind address");
-  check(call4(N_listen, fd, 64, 0, 0), "cannot listen");
+  int one = 1, zero = 0;
+  set_option(fd, SOL_SOCKET, LISTEN_OPTION, &one);
+  if (e.family == IPV6) /* [::] also takes IPv4 */
+    set_option(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero);
+  check(bind_socket(fd, &e), "cannot bind address");
+  check(listen_socket(fd, 64), "cannot listen");
   return fd;
 }
 
+#ifdef __APPLE__
+#define STATE_TEXT "/Library/Application Support/quectop-hub-managed/site"
+#elif defined(_WIN32)
+#define STATE_TEXT "%ProgramData%\\quectop-hub-managed\\site"
+#else
+#define STATE_TEXT "/var/lib/quectop-hub-managed/site"
+#endif
+#ifdef _WIN32
+#define HUB_KEYS_TEXT "%LOCALAPPDATA%\\quectop-hub\\keys"
+#define HUB_DATA_TEXT "%LOCALAPPDATA%\\quectop-hub\\data"
+#else
+#define HUB_KEYS_TEXT "$HOME/.config/quectop-hub/keys"
+#define HUB_DATA_TEXT "$HOME/.local/state/quectop-hub"
+#endif
 static void help(void) {
   static const char s[] =
       "quectop-hub " QUECTOP_VERSION ": receives data from quectop probes\n"
@@ -97,7 +113,7 @@ static void help(void) {
       "  set updates saved options. run stays in the foreground.\n"
       "  Use --user for your user service. --advertise sets the shared address.\n"
       "  Managed defaults: probes [::]:7070, HTTP 127.0.0.1:7080.\n"
-      "  Managed data: /var/lib/quectop-hub-managed/site. Use --http off to disable.\n"
+      "  Managed data: " STATE_TEXT ". Use --http off to disable.\n"
       "  up --keys /absolute/path imports a registry. add --quiet prints only the 10-minute token.\n"
       "Foreground options and defaults:\n"
       "  --probes IP:PORT    Address for probe connections, IPv6 as [::1]:7070\n"
@@ -105,9 +121,9 @@ static void help(void) {
       "  --http IP:PORT      Serve the data directory over HTTP (default: off)\n"
       "  --cors ORIGIN       Allow ORIGIN, or *, to read --http responses\n"
       "  --keys FILE         Device keys file, required outside loopback\n"
-      "                      (default: $HOME/.config/quectop-hub/keys)\n"
+      "                      (default: " HUB_KEYS_TEXT ")\n"
       "  --data-dir DIR      Data directory, created if missing\n"
-      "                      (default: $HOME/.local/state/quectop-hub)\n"
+      "                      (default: " HUB_DATA_TEXT ")\n"
       "  -v, --version       Print the version and exit\n"
       "  --help              Print this help and exit\n"
       "\n"
@@ -119,8 +135,13 @@ static void help(void) {
 #define HUB_CLI 1
 #include "../cli.h"
 #include "devices.h"
-
+#ifdef __linux__
 void entry(long *stack) { cli(stack); }
+#elif defined(_WIN32)
+#include "../windows/start.h"
+#else
+int main(int argc, char **argv, char **env) { cli(argc, argv, env); }
+#endif
 
 static void run_monitor(const struct settings *o, char **env) {
   const char *probes_spec = o->v[PROBES] ? o->v[PROBES] : "127.0.0.1:7070";
@@ -130,23 +151,29 @@ static void run_monitor(const struct settings *o, char **env) {
   cors_origin = o->v[CORS];
   set_keys_path(o->v[KEY], env);
   data_fd = prepare_data_directory(&directory, env);
-  check(call4(N_flock, data_fd, 6, 0, 0),
+  check(lock_file(data_fd, 1),
         "another quectop-hub owns this data directory");
   install_assets();
+#ifdef __APPLE__
+  raise_file_limit();
+#endif
+  start_sockets();
   load_hosts();
+#ifdef __linux__
   upgrade_hosts();
+#endif
   struct endpoint probes_at;
   long probe_listener =
       listen_on(probes_spec, "--probes needs IPV4:PORT or [IPV6]:PORT", &probes_at);
   probe_bind = probes_at;
   keys_required = managed_fd >= 0 || !loopback(&probes_at);
-  long keys_fd = openat(AT_CWD, keys_path, RDONLY | NONBLOCK | NOFOLLOW, 0);
+  long keys_fd = open_file(AT_CWD, keys_path, RDONLY | NONBLOCK | NOFOLLOW, 0);
   if (keys_fd < 0 && keys_required)
     fail("--probes outside loopback needs device keys; use --keys FILE");
   if (keys_fd >= 0 && !(managed_fd >= 0 ? registry_private(keys_fd) : private_file(keys_fd)))
     fail(PRIVATE_KEYS_FILE);
   if (keys_fd >= 0)
-    call4(N_close, keys_fd, 0, 0, 0);
+    close_file(keys_fd);
   long http_listener =
       http_spec ? listen_on(http_spec, "--http needs IPV4:PORT, [IPV6]:PORT or off", 0) : -1;
   for (u32 i = 0; i < MAX_PROBES; ++i)
@@ -165,8 +192,12 @@ static void run_monitor(const struct settings *o, char **env) {
     if (hosts_retry_at && now >= hosts_retry_at)
       publish_hosts();
     u32 count = 2, scan_index = MAX_PROBES;
-    entries[0] = (struct poll_entry){(int)probe_listener, POLL_IN, 0};
-    entries[1] = (struct poll_entry){(int)http_listener, POLL_IN, 0}; /* -1: ignored */
+    entries[0] = (struct poll_entry){(int)probe_listener, POLLIN, 0};
+    entries[1] = (struct poll_entry){(int)http_listener, POLLIN, 0}; /* -1: ignored */
+#ifdef _WIN32 /* WSAPoll reports -1 as ready */
+    if (http_listener < 0)
+      entries[1].fd = probe_listener;
+#endif
     for (u32 i = 0; i < MAX_PROBES; ++i) {
       struct probe *a = &probes[i];
       if (a->fd < 0)
@@ -182,7 +213,7 @@ static void run_monitor(const struct settings *o, char **env) {
           (scan_index == MAX_PROBES || (scan_index < scan_from && i >= scan_from)))
         scan_index = i;
       owners[count] = a;
-      entries[count++] = (struct poll_entry){(int)a->fd, POLL_IN, 0};
+      entries[count++] = (struct poll_entry){(int)a->fd, POLLIN, 0};
     }
     u32 probes_end = count;
     for (u32 i = 0; i < MAX_CLIENTS; ++i) {
@@ -197,7 +228,7 @@ static void run_monitor(const struct settings *o, char **env) {
         deadline = c->deadline;
       owners[count] = c;
       entries[count++] =
-          (struct poll_entry){(int)c->fd, c->head_bytes ? POLL_OUT : POLL_IN, 0};
+          (struct poll_entry){(int)c->fd, c->head_bytes ? POLLOUT : POLLIN, 0};
     }
     if (hosts_retry_at && hosts_retry_at < deadline)
       deadline = hosts_retry_at;
@@ -222,7 +253,7 @@ static void run_monitor(const struct settings *o, char **env) {
         struct client *c = owners[i];
         if (c->fd != entries[i].fd)
           continue; /* a new client took the slot in this pass */
-        if (revents & POLL_FAILED)
+        if (client_failed(&entries[i]))
           close_client(c);
         else if (c->head_bytes)
           write_client(c);

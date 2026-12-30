@@ -202,9 +202,8 @@ static void publish_live(void) {
   long fd = temporary_output(live_directory_fd, "." LIVE_FILE ".tmp");
   check(fd, "cannot create live snapshot");
   write_all(fd, live, bytes);
-  check(call4(N_close, fd, 0, 0, 0), "live snapshot close failed");
-  check(call4(N_rename, live_directory_fd, (long)"." LIVE_FILE ".tmp",
-              live_directory_fd, (long)LIVE_FILE),
+  check(close_file(fd), "live snapshot close failed");
+  check_replaced(rename_file(live_directory_fd, "." LIVE_FILE ".tmp", LIVE_FILE),
         "live snapshot rename failed");
 }
 /* Newest valid window start in a ring, read through live; 0 for none. */
@@ -224,14 +223,27 @@ static u32 newest_stored(const struct tier *t) {
   }
   return found;
 }
-/* utsname: six 65-byte fields; nodename is the second. Uses proc scratch. */
 static void read_host_name(void) {
+#ifdef __APPLE__
+  if (gethostname(input, sizeof(input)) < 0)
+    return;
+  const char *node = input;
+#elif defined(_WIN32)
+  WCHAR node[256];
+  DWORD units = 256;
+  if (GetComputerNameExW(ComputerNamePhysicalDnsHostname, node, &units))
+    host_name_bytes = (u8)to_utf8(host_name, sizeof(host_name), node, units);
+#else
+  /* Linux utsname: nodename is the second 65-byte field. */
   if (call4(N_uname, (long)input, 0, 0, 0) < 0)
     return;
   const char *node = input + 65;
+#endif
+#ifndef _WIN32
   while (host_name_bytes < sizeof(host_name) && node[host_name_bytes])
     ++host_name_bytes;
   memcpy(host_name, node, host_name_bytes);
+#endif
 }
 static void open_history(void) {
   for (int i = 0; i < TIERS; ++i) {
@@ -241,7 +253,7 @@ static void open_history(void) {
                                 interface_count, drive_count};
     history_header(expected, (u32)i, points, interval, t->record_bytes, &shape,
                    id_bits, id_wire, metadata_bytes);
-    t->fd = openat(directory_fd, filenames[i], RDWR | CREATE | NOFOLLOW, 0644);
+    t->fd = open_file(directory_fd, filenames[i], RDWR | CREATE | NOFOLLOW, 0644);
     check(t->fd, "cannot open history ring");
     i64 size = seek_file(t->fd, 0, 2);
     if (size < 0)

@@ -5,7 +5,7 @@
 
 static char keys_path[KEYS_PATH_MAX];
 static int keys_required;
-#define PRIVATE_KEYS_FILE "keys must be a private regular file (mode 600)"
+#define PRIVATE_KEYS_FILE "keys must be a private regular file" PRIVATE_HINT
 
 /* Copies $HOME/suffix or path into keys_path. */
 static void set_keys_path(const char *path, char **env) {
@@ -14,9 +14,9 @@ static void set_keys_path(const char *path, char **env) {
     for (; *env && !path; ++env)
       if (prefix(*env, "HOME="))
         path = *env + 5;
-    if (!path || path[0] != '/')
-      fail("HOME must be an absolute path; use --keys FILE");
-    suffix = "/.config/" PROGRAM_NAME "/keys";
+    if (!path || !absolute_path(path))
+      fail(HOME_NAME " must be an absolute path; use --keys FILE");
+    suffix = KEYS_SUFFIX;
   }
   u32 a = (u32)length(path), b = (u32)length(suffix);
   if (!a || a + b >= KEYS_PATH_MAX)
@@ -34,7 +34,7 @@ static int same_id(const char *a, u32 a_bytes, const char *b, u32 b_bytes) {
 /* Copies id's key; zeros when no keys file is required. 0 when id is unlisted. */
 static int device_key(const char *id, u32 id_bytes, u8 key[KEY_BYTES], int invite) {
   struct lines r = {
-      .fd = openat(AT_CWD, keys_path, RDONLY | NONBLOCK | NOFOLLOW, 0)};
+      .fd = open_file(AT_CWD, keys_path, RDONLY | NONBLOCK | NOFOLLOW, 0)};
   memset(key, 0, KEY_BYTES);
   if (r.fd == -2 && !keys_required && managed_fd < 0) /* ENOENT */
     return 1;

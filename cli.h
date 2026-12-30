@@ -7,7 +7,6 @@
 enum field { DATA, KEY, PROBES, HTTP, CORS, FIELDS };
 static const char *const flags[] = {"--data-dir", "--keys", "--probes",
                                     "--http", "--cors"};
-#define STATE_DIR "/var/lib/quectop-hub-managed/site"
 #else
 enum field {
   DATA,
@@ -30,7 +29,6 @@ static const char *const flags[] = {
     "--interval-ms", "--publish-ms", "--points",    "--disk-refresh-ms",
     "--disk",        "--thermal",    "--interface", "--drive",
     "--services"};
-#define STATE_DIR "/var/lib/quectop-managed"
 #endif
 _Static_assert(sizeof(flags) / sizeof(*flags) == FIELDS, "option names");
 
@@ -68,7 +66,7 @@ static void validate(const struct settings *o, int managed) {
     for (int i = 0; i < FIELDS; i++)
       if (v[i])
         check_text(v[i]);
-    if (v[DATA] && v[DATA][0] != '/')
+    if (v[DATA] && !absolute_path(v[DATA]))
       fail("--data-dir needs an absolute path");
   }
 #if HUB_CLI
@@ -99,10 +97,16 @@ static void validate(const struct settings *o, int managed) {
   }
   if (v[KEY] && !v[HUB])
     fail("--key-file needs --hub");
+#ifndef __linux__
+  if (v[THERMAL])
+    fail("--thermal needs Linux");
+#endif
   if (managed && v[SERVICES]) {
+#ifdef __linux__
     service_backend = present("/run/systemd/system", DIRECTORY)
                           ? SERVICE_SYSTEMD
                           : SERVICE_OPENRC;
+#endif
     const char *p = v[SERVICES];
     for (;;) {
       u32 n = service_token(p);
@@ -112,7 +116,7 @@ static void validate(const struct settings *o, int managed) {
       p += n + 1;
     }
   }
-  if (managed && v[LIVE] && v[LIVE][0] != '/')
+  if (managed && v[LIVE] && !absolute_path(v[LIVE]))
     fail("--live-dir needs an absolute path");
 #endif
 }
@@ -197,7 +201,7 @@ static void managed_run(int user, char **env) {
   char text[SETTINGS_BYTES];
   if (!uid())
     fail("managed services must run unprivileged");
-  check(call4(A_prctl, 4, 0, 0, 0), "cannot disable core dumps");
+  check(disable_dumps(), "cannot disable core dumps");
   if (!open_store(&st, user, 0, env))
     fail("missing settings directory");
   managed_fd = load_config(&st, &o, text);
@@ -283,10 +287,10 @@ static void administrative(const char *verb, int argc, char **argv,
   if (user && !uid())
     fail("--user requires a non-root account");
   if (!user && uid() && !status)
-    fail("system changes require root; use --user for your own service");
-  check(call4(A_prctl, 4, 0, 0, 0), "cannot disable core dumps");
+    fail("system changes require " ROOT "; use --user for your own service");
+  check(disable_dumps(), "cannot disable core dumps");
   if (!status) {
-    call4(A_umask, 077, 0, 0, 0);
+    private_umask();
   }
   if (!up && patch.v[KEY])
     fail("import credentials only with up");
@@ -294,7 +298,7 @@ static void administrative(const char *verb, int argc, char **argv,
   struct store st;
   if (up || down || set)
     require_manager(m);
-  if (up && m == OPENRC && !present(SYSTEM_DIR, PATH_ONLY | NOFOLLOW))
+  if (up && unprepared(m))
     control(m, PREPARE, env);
   int found = open_store(&st, user, up, env);
   if (found && !status)
@@ -309,7 +313,7 @@ static void administrative(const char *verb, int argc, char **argv,
     finish(0);
   }
   if (status && found && !user && uid()) {
-    long fd = openat(st.dir, "options", PATH_ONLY | NOFOLLOW | CLOEXEC, 0);
+    long fd = find_file(st.dir, "options");
     if (fd < 0)
       found = 0;
     else {
@@ -337,10 +341,7 @@ static void administrative(const char *verb, int argc, char **argv,
     else {
       struct buffer path = BUFFER(user_state);
       putstr(&path, home_dir(env));
-      putstr(&path, "/.local/state/" PROGRAM_NAME "-managed");
-#if HUB_CLI
-      putstr(&path, "/site");
-#endif
+      putstr(&path, USER_STATE);
       o.v[DATA] = user_state;
     }
 #if HUB_CLI
@@ -351,7 +352,8 @@ static void administrative(const char *verb, int argc, char **argv,
 #if HUB_CLI
   open_registry(&st, up);
   if (!status)
-    check(call4(N_flock, registry_dir, 6, 0, 0), "device registry busy");
+    check(lock_file(registry_dir, 1), "device registry busy");
+#ifdef __linux__ /* 0.1.x kept the registry beside the options */
   if (up && config >= 0 && registry_file(&st) < 0) {
     long old_key = stored(&st, ".keys", 1);
     check(old_key, "managed keys missing");
@@ -359,6 +361,7 @@ static void administrative(const char *verb, int argc, char **argv,
     check(call4(N_rename, st.dir, (long)".keys", registry_dir, (long)".keys"),
           "cannot migrate managed registry");
   }
+#endif
 #endif
   if (status) {
     validate(&o, 1);
@@ -464,7 +467,7 @@ static void administrative(const char *verb, int argc, char **argv,
   }
 #if !HUB_CLI
   if (enroll)
-    call4(N_unlink, st.dir, (long)".claim", 0, 0);
+    remove_file(st.dir, ".claim");
 #endif
   int enabling = up && !control(m, ENABLED, env);
   if (enabling)
@@ -508,8 +511,7 @@ static void administrative(const char *verb, int argc, char **argv,
       print_pair("Connected to", o.v[HUB]);
 #endif
       if (up)
-        say(user ? "User service enabled. Boot before login requires "
-                   "lingering.\n"
+        say(user ? "User service enabled. " USER_NOTE
                  : "Automatic startup enabled.\n");
     }
   } else if (!quiet)
@@ -521,10 +523,15 @@ static void administrative(const char *verb, int argc, char **argv,
   finish(0);
 }
 
+#ifdef __linux__ /* the initial stack */
 static void cli(long *stack) __attribute__((noreturn));
 static void cli(long *stack) {
   int argc = (int)stack[0];
   char **argv = (char **)(stack + 1), **env = argv + argc + 1;
+#else
+static void cli(int argc, char **argv, char **env) __attribute__((noreturn));
+static void cli(int argc, char **argv, char **env) {
+#endif
   const char *cmd = argc >= 2 ? argv[1] : "status";
   if (equal(cmd, "--version") || equal(cmd, "-v")) {
     if (argc != 2)
@@ -551,13 +558,12 @@ static void cli(long *stack) {
   }
   if (equal(cmd, "run")) {
     if (argc == 3 && equal(argv[2], "--managed"))
-      managed_run(0, env);
+      run_managed(0, env);
     if (argc == 3 && equal(argv[2], "--managed-user"))
-      managed_run(1, env);
+      run_managed(1, env);
     foreground(argc - 2, argv + 2, env);
   }
-  for (long i = 0; i < 3; i++)
-    (void)attributes(i);
+  check_descriptors();
 #if HUB_CLI
   if (equal(cmd, "admin"))
     admin_command(argc, argv, env);

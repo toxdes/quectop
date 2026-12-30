@@ -1,6 +1,8 @@
 # quectop probe reference
 
-`quectop` samples one Linux host and keeps that host's history in a data directory. It has no HTTP server and no dashboard. To see the data, stream it to [`quectop-hub`](hub.md).
+`quectop` samples one host and keeps that host's history in a data directory. It has no HTTP server and no dashboard. To see the data, stream it to [`quectop-hub`](hub.md).
+
+The commands work on every platform. Paths and metrics here describe Linux. See [macOS](../how-to/macos.md) and [Windows](../how-to/windows.md) for the experimental builds.
 
 ## Synopsis
 

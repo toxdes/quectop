@@ -22,6 +22,8 @@ The CLI exits after contacting the service manager. It waits up to five seconds 
 | Probe | `quectop-probe` | `/etc/quectop-managed` | `/var/lib/quectop-managed` |
 | Hub | `quectop-hub` | `/etc/quectop-hub-managed` | `/var/lib/quectop-hub-managed/site` |
 
+[macOS](macos.md#start-the-services) and [Windows](windows.md#start-the-services) use the same commands with their own accounts and paths.
+
 On systemd the package supplies sysusers and tmpfiles rules. On OpenRC the first `up` prepares the account and directories. Reserve each service account and group for its program. Root owns the system settings, the admin verifier, and the probe key. The hub can update its registry and shared boards inside `/etc/quectop-hub-managed/.devices/`. Keep keys outside the dashboard directory. Custom data directories must be writable by the corresponding account.
 
 To clear an optional setting such as `--services`, `--live-dir` or `--cors`, stop the service with `down`. Back up the managed `options` file privately, remove the corresponding line, preserve ownership and permissions, then run `up`. Leave the history layout and `.keys` unchanged. See [credential replacement](monitor-another-machine.md#revoke-a-device) for re-enrollment.

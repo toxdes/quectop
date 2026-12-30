@@ -7,14 +7,14 @@ static int load_viewer(void);
 
 static int viewer_hash(u8 out[32], const u8 salt[32], const char *password, u32 n) {
   enum { blocks = 19456, bytes = blocks * 1024 };
-  long area = call6(N_mmap, 0, bytes, 3, 0x22, -1, 0);
-  if ((unsigned long)area >= (unsigned long)-4095)
+  void *area = (void *)map_bytes(bytes);
+  if (!area)
     return 0;
-  crypto_argon2(out, 32, (void *)area,
+  crypto_argon2(out, 32, area,
                 (crypto_argon2_config){CRYPTO_ARGON2_ID, blocks, 2, 1},
                 (crypto_argon2_inputs){(const u8 *)password, salt, n, 32},
                 crypto_argon2_no_extras);
-  call4(N_unmap, area, bytes, 0, 0);
+  unmap_memory(area, bytes);
   return 1;
 }
 
@@ -33,7 +33,7 @@ static const char *change_viewer(const char *request) {
   if (n < 0 || prefix(key, "qtadmin_"))
     return "400 Bad Request";
   u8 next[64] = {0};
-  if (n && (call4(N_getrandom, (long)next, 32, 0, 0) != 32 ||
+  if (n && (random_bytes(next, 32) != 32 ||
             !viewer_hash(next + 32, next, key, (u32)n)))
     return "503 Service Unavailable";
   char record[129] = "open";
@@ -41,10 +41,10 @@ static const char *change_viewer(const char *request) {
     as_hex(record, next);
     as_hex(record + 64, next + 32);
   }
-  if (call4(N_flock, registry_dir, 6, 0, 0) < 0)
+  if (lock_file(registry_dir, 1) < 0)
     return "423 Locked";
   int saved = persist_private(".viewer", record, disable ? 0 : n ? 128 : 4);
-  call4(N_flock, registry_dir, 8, 0, 0);
+  unlock_file(registry_dir);
   if (!saved)
     return "500 Internal Server Error";
   /* A new verifier changes the viewer cookie, which signs viewers out. */

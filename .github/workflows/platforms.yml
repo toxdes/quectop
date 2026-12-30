@@ -1,0 +1,122 @@
+name: macOS and Windows
+
+on:
+  pull_request:
+    paths:
+      - '**.[chS]'
+      - 'Makefile'
+      - 'VERSION'
+      - 'scripts/**'
+      - 'test/**'
+      - 'web/**'
+      - '.github/workflows/platforms.yml'
+
+  workflow_dispatch:
+
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS on Apple Silicon
+            runner: macos-26
+          - name: macOS on Intel
+            runner: macos-26-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: '1.4.5'
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: '0.13.13'
+
+      - name: Build
+        id: build
+        run: make
+
+      # Each check runs even when another one fails.
+      - name: Metrics and replication
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 test/startup.py --target darwin .
+
+      - name: Commands
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 test/cli.py --sanitize
+
+      - name: Hub
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: uv run test/hub.py
+
+      - name: Install, run and remove the services
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 test/macos.py --disposable
+
+  windows-build:
+    name: Build for Windows
+    runs-on: ubuntu-26.04 # 24.04 ships a MinGW-w64 without bcryptprimitives
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install MinGW-w64
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix
+
+      - name: Build
+        run: make CC=x86_64-w64-mingw32-gcc
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: quectop-windows-test
+          path: '*.exe'
+          if-no-files-found: error
+          retention-days: 1
+
+  windows:
+    name: ${{ matrix.runner }}
+    needs: windows-build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      PYTHONUNBUFFERED: '1'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: quectop-windows-test
+          path: binaries
+
+      # The runner is an administrator, so --managed installs the real services.
+      - name: Install, run and remove the services
+        run: python test/windows.py binaries --services EventLog,Spooler --managed

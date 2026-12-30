@@ -252,7 +252,7 @@ def main():
             flags += ['-DQUECTOP_TEST_FREESTANDING', '-fno-stack-protector',
                       '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
                       '-ffunction-sections', '-fdata-sections']
-            sources += [str(ROOT / 'boot.c'), str(ROOT / 'arm.c'), str(ROOT / 'start.S')]
+            sources += [str(ROOT / 'linux/boot.c'), str(ROOT / 'linux/arm.c'), str(ROOT / 'linux/start.S')]
             linking = ['-nostdlib', '-static', '-Wl,-no-pie,--gc-sections,--build-id=none,-z,noexecstack']
         subprocess.run(compiler + flags + sources + linking + ['-o', str(harness)], check=True)
         sizes = {}

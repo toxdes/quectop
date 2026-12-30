@@ -163,7 +163,7 @@ def build(target, linker, directory):
     binary = directory / f'crypto-{target}'
     subprocess.run(compiler + shlex.split(flags.split('=', 1)[1]) + ['-Wno-unused-function'] + [
         str(ROOT / name) for name in ('test/crypto.c', 'vendor/monocypher/monocypher.c',
-                                      'vendor/monocypher/monocypher-ed25519.c', 'boot.c', 'arm.c', 'start.S')
+                                      'vendor/monocypher/monocypher-ed25519.c', 'linux/boot.c', 'linux/arm.c', 'linux/start.S')
     ] + shlex.split(links.split('=', 1)[1]) + ['-o', str(binary)], check=True)
     return runner + [str(binary)]
 

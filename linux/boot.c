@@ -1,7 +1,7 @@
 /* Process start, before any other code: applies a static PIE's relocations,
  * makes RELRO read-only and seeds the stack protector's guard. */
-#pragma GCC diagnostic ignored "-Wunused-function" /* linux.h helpers */
-#include "linux.h"
+#pragma GCC diagnostic ignored "-Wunused-function" /* runtime.h helpers */
+#include "runtime.h"
 
 #define AT_PHDR 3
 #define AT_PHNUM 5

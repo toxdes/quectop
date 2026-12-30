@@ -27,7 +27,7 @@ To disconnect a probe, select **Revoke** beside its name in **Settings**. Other 
 
 ## On the probe
 
-Run the command from the dashboard or `quectop-hub add` within 10 minutes. Omit `sudo` when logged in as root.
+Run the command from the dashboard or `quectop-hub add` within 10 minutes. Omit `sudo` when logged in as root. On Windows, omit it and use PowerShell as administrator. On a MacBook, [run it with `--user` instead](macos.md#as-yourself).
 
 ```sh
 echo qt2_… | sudo quectop up --stdin

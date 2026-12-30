@@ -34,8 +34,14 @@ python3 test/convert.py
 | `test/services.py` | Service discovery and memory figures, from fixtures and a real process |
 | `test/crypto.py` | The cryptography, against Wycheproof, cacophony, and `noiseprotocol` |
 | `test/hub.py` | A real probe against a real hub, plus rejected keys and bad frames |
+| `test/windows.py` | The Windows probe and hub, on Windows or through Wine. `--managed` installs and removes the real services |
+| `test/macos.py` | Installs and removes the real launchd services with `sudo`, on a disposable Mac only |
 | `test/resolve.py` | Name lookup through `/etc/hosts` and DNS |
 | `test/convert.py` | Version 1 to version 2 history conversion on the probe and the hub, and conversion after a device change |
+
+## Test macOS and Windows
+
+[`platforms.yml`](../../.github/workflows/platforms.yml) runs the macOS and Windows tests on disposable GitHub runners when a pull request changes code, tests or build files. It installs the real services on Apple Silicon, Intel and Windows Server. It does not cover starting at boot.
 
 ## Test ARM builds
 

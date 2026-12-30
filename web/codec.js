@@ -116,7 +116,7 @@ function decodeServices(d, at, count, decoder) {
     if (flags & 32) {
       if (at >= end) throw Error('Incomplete service memory');
       const mask = d.getUint8(at++);
-      if (!mask || mask > 127 || (mask & 60) && !(mask & 2))
+      if (!mask || mask > 127 || (mask & 56) && !(mask & 2))
         throw Error('Invalid service detail mask');
       if (mask & 64) row.cpu = varint() / 10;
       if (mask & 1) row.rss = varint() * 1024;

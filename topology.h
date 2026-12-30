@@ -8,14 +8,18 @@ static void *reserve(unsigned long bytes) {
   return arena_base ? arena_base + at : 0;
 }
 static void memory_layout(void) {
+#ifdef __linux__
   cpu_ids = reserve((unsigned long)core_count * sizeof(*cpu_ids));
+#endif
   previous_core =
       reserve((unsigned long)core_count * sizeof(*previous_core));
   cpu_state = reserve(core_count);
   networks = reserve((unsigned long)interface_count * sizeof(*networks));
   drives = reserve((unsigned long)drive_count * sizeof(*drives));
+#ifndef __APPLE__
   frequencies =
       reserve((unsigned long)frequency_count * sizeof(*frequencies));
+#endif
   latest.value.small = reserve((unsigned long)small_count * sizeof(u16));
   latest.value.net = reserve((unsigned long)rate_count * sizeof(u64));
   latest.valid = reserve((metrics + 7) / 8);
@@ -33,7 +37,9 @@ static void memory_layout(void) {
     a->high.small = reserve((unsigned long)small_count * sizeof(u16));
     a->high.net = reserve((unsigned long)rate_count * sizeof(u64));
   }
+#ifdef __linux__
   disks = reserve(disk_capacity);
+#endif
   if (service_count) {
     service_names =
         reserve((unsigned long)service_count * sizeof(*service_names));
@@ -44,6 +50,17 @@ static void memory_layout(void) {
 }
 static void initialize_topology(void) {
   /* Measure: count CPUs, frequency policies, interfaces and disks. */
+#ifndef __linux__
+  discover_cpus();
+#ifdef __APPLE__
+  discover_temperature();
+#endif
+  id_bits = bits_needed(core_count - 1);
+  frequency_bits = 1;
+#if defined(__arm64__) || defined(_WIN32)
+  discover_frequencies();
+#endif
+#else
   stream_rewind(cpu_fd);
   const char *p;
   u64 last = 0;
@@ -67,6 +84,7 @@ static void initialize_topology(void) {
     fail("no online CPUs found");
   id_bits = bits_needed((u32)last);
   frequency_bits = bits_needed(maximum_mhz);
+#endif
   u32 name_bytes = discover_networks(0), drive_bytes = discover_drives(0);
   const struct shape shape = {core_count, frequency_count, frequency_bits,
                               interface_count, drive_count};
@@ -96,7 +114,9 @@ static void initialize_topology(void) {
   low_bits = shape_lows(&shape);
   latest_bytes = (metrics + value_bits + 7) / 8;
   live_capacity = LIVE_HEADER_BYTES + metadata_bytes + latest_bytes + 4;
+#ifdef __linux__
   disk_capacity = measure_disks(&disk_slots);
+#endif
   for (u32 i = 0; i < TIERS; ++i) {
     struct tier *t = &tiers[i];
     t->width = history_width(points, interval, i);
@@ -119,12 +139,32 @@ static void initialize_topology(void) {
   /* Allocate: lay out once to size the arena, map it, lay out again. */
   memory_layout();
   unsigned long size = arena_used;
-  long mapped = call6(N_mmap, 0, (long)size, 3, 0x22, -1, 0);
+#ifdef _WIN32
+  arena_base = map_memory(size);
+  if (!arena_base)
+    fail("cannot allocate CPU working storage");
+#else
+  long mapped = map_memory((long)size);
   check_mapping(mapped, "cannot allocate CPU working storage");
   arena_base = (u8 *)mapped;
+#endif
   arena_used = 0;
   memory_layout();
   /* Populate: fill the arena; fail if devices changed since measuring. */
+#ifndef __linux__
+  u32 position = 0;
+  for (u32 i = 0; i < core_count; ++i)
+    put(id_wire, &position, i, id_bits);
+  for (u32 i = 0; i < frequency_count; ++i) {
+    put(id_wire, &position, i, id_bits);
+    put(id_wire, &position, 1, 1);
+  }
+#ifdef _WIN32
+  read_nominal_clocks();
+#endif
+  if (discover_networks(1) != name_bytes || discover_drives(1) != drive_bytes)
+    fail("device topology changed during startup");
+#else
   stream_rewind(cpu_fd);
   u32 n = 0, position = 0;
   while ((p = stream_line())) {
@@ -155,6 +195,7 @@ static void initialize_topology(void) {
   if (f != frequency_count || discover_networks(1) != name_bytes ||
       discover_drives(1) != drive_bytes)
     fail("device topology changed during startup");
+#endif
   u32 at = id_bytes;
   for (u32 i = 0; i < interface_count; ++i) {
     u32 bytes = (u32)length(networks[i].name);
@@ -168,9 +209,11 @@ static void initialize_topology(void) {
     memcpy(id_wire + at, drives[i].name, bytes);
     at += bytes;
   }
+#ifdef __linux__
   if (!drive_count && diskstats_fd >= 0) {
     call4(N_close, diskstats_fd, 0, 0, 0);
     diskstats_fd = -1;
   }
+#endif
   discover_disks();
 }
