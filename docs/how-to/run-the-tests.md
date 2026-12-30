@@ -11,6 +11,7 @@ The tests build their own binaries, run them, and compare the results with fixtu
 | ARM targets | Clang, LLD, `qemu-aarch64`, and `qemu-arm` |
 | `test/crypto.py` | Network access the first time, to download the test vectors into `.build/vectors` |
 | `test/resolve.py` | Unprivileged user namespaces (`unshare -rnm`) |
+| `test/upgrade.py` | An AMD64 host with QEMU, KVM and `ssh`, packages with a newer version than the published ones, and network access |
 
 ## Test this machine
 
@@ -36,12 +37,13 @@ python3 test/convert.py
 | `test/hub.py` | A real probe against a real hub, plus rejected keys and bad frames |
 | `test/windows.py` | The Windows probe and hub, on Windows or through Wine. `--managed` installs and removes the real services |
 | `test/macos.py` | Installs and removes the real launchd services with `sudo`, on a disposable Mac only |
+| `test/upgrade.py` | Upgrades the published packages in a Debian or Alpine virtual machine, then reboots it |
 | `test/resolve.py` | Name lookup through `/etc/hosts` and DNS |
 | `test/convert.py` | Version 1 to version 2 history conversion on the probe and the hub, and conversion after a device change |
 
-## Test macOS and Windows
+## Test other platforms and upgrades
 
-[`platforms.yml`](../../.github/workflows/platforms.yml) runs the macOS and Windows tests on disposable GitHub runners when a pull request changes code, tests or build files. It installs the real services on Apple Silicon, Intel and Windows Server. It does not cover starting at boot.
+[`platforms.yml`](../../.github/workflows/platforms.yml) runs these tests on disposable GitHub runners when a pull request changes code, tests, packaging or build files. It installs the real services on Apple Silicon, Intel and Windows Server, without testing startup at boot. It also upgrades the published packages on Debian and Alpine and checks that settings, sign-ins, history and the services survive the upgrade and a reboot.
 
 ## Test ARM builds
 
