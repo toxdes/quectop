@@ -37,12 +37,15 @@ Every message is a `u16` length, then that many bytes. The largest message is 65
 
 ## Enrollment
 
-`quectop up` with a single-use token generates and saves a 32-byte device key before connecting to the managed hub. OPEN starts with `QTEN` in place of `QTOP`. The handshake uses the invitation key. The two messages that follow have no frame header.
+A new device exchanges its single-use token for a permanent key. Only a hub started with `up` accepts this.
 
-1. The probe sends the device key in a sealed message.
-2. The hub checks that the invitation is still valid, replaces it with the device key and sends a sealed one-byte receipt (`1`). It then closes the connection.
+1. The probe generates a random 32-byte device key and saves it.
+2. The probe opens a connection as above, but OPEN starts with `QTEN` instead of `QTOP`, and the handshake uses the key from the token.
+3. The probe sends its device key in a sealed message, without a frame header.
+4. The hub checks that the token is still valid, replaces it with the device key, and saves the registry. It then sends a sealed one-byte receipt, `01`, and closes the connection.
+5. The probe connects again with `QTOP` and its device key.
 
-If the receipt is lost, retrying the same token on the same probe reuses the saved key. The probe can confirm enrollment with a `QTOP` handshake.
+If the receipt is lost, the same token on the same probe reuses the saved key. The probe can also confirm the key with a normal `QTOP` handshake.
 
 ## Handshake
 
@@ -117,9 +120,3 @@ The hub closes the connection when it receives any of these messages:
 - Random sessions against the [`noiseprotocol`](https://pypi.org/project/noiseprotocol/) Python package, including tampered messages and wrong keys.
 
 `test/hub.py` runs a real probe against a Python hub, and a Python probe against the real hub.
-
-## Single-use enrollment
-
-Managed hubs accept a separate `QTEN` opening message with the same framing as `QTOP`. The magic is part of the Noise prologue. Only an unexpired invitation can authenticate this exchange. Ordinary replication accepts permanent keys only.
-
-The probe saves a random 32-byte device key before sending it as the first sealed payload. Under the registry lock, the hub checks the invitation and its expiry again, replaces it with the permanent key, syncs the registry and returns a sealed byte `01`. The enrollment socket then closes without attaching a replica. If the receipt is lost, the original probe can confirm its saved key through a normal authenticated handshake.

@@ -1,45 +1,38 @@
 # Track service memory
 
-The probe can report the state, uptime, CPU use, and memory of system services. The dashboard shows them in the **Services** panel.
+quectop can show the state, uptime, memory and CPU use of the services on a machine.
 
 ## Choose the services
 
-Add `--services` with a comma-separated list:
+On the machine, list the services you want to track:
 
 ```sh
 sudo quectop set --services nginx,postgresql,my-app
 ```
 
-With systemd, `.service` is optional. With OpenRC, use the names in `/etc/init.d`.
+Use the names that `systemctl` shows. On Alpine, use the names in `/etc/init.d`.
 
-Changing the list restarts a running probe. The history files stay valid.
+The dashboard now has a **Services** panel for that machine. To change the list, run the command again with all the services you want.
 
-## Give the probe access
+## Read the figures
 
-Each memory figure needs different access.
+There are several ways to count the memory of a service, because processes share some of it. The panel shows **PSS** by default. Use the selector to change it, or open **Breakdown** to see everything.
 
-| Figure | Needs |
+| Figure | What it counts |
 | --- | --- |
-| State, uptime, cgroup memory | Read access to the system bus or the cgroup files. |
-| CPU use | Read access to the service cgroup's `cpu.stat` on cgroup v2. |
-| RSS, PSS, USS | Read access to `/proc/PID/smaps_rollup` of every process in the service. |
+| **PSS** | The service's memory, with shared memory divided among the processes that use it. The best figure for comparing services. |
+| **RSS** | The service's memory, with shared memory counted in full for every process. It is often too high. |
+| **Private** | Only memory that no other process uses. |
+| **Cgroup** | Everything the kernel charges to the service, including cached files. |
 
-Keep the managed service unprivileged. Some kernels restrict `smaps_rollup` for other users. When available, the probe falls back to RSS from `/proc/PID/status`. Unavailable figures show `-`.
+None of them tells you exactly how much memory you would get back by stopping the service.
 
-## Interpret the figures
+CPU use is measured since the last update. 100% is one CPU core.
 
-On the dashboard, the **Services** panel shows PSS by default. Use the selector to show **RSS**, **Private**, or **Cgroup**. Expand **Breakdown** to see every figure.
+## If a figure is missing
 
-| Figure | Meaning |
-| --- | --- |
-| **Cgroup** | Memory charged to the service's cgroup, including page cache and kernel memory. |
-| **RSS** | Resident memory of all processes in the service. Shared pages count once per process, so the sum can exceed physical RAM. |
-| **PSS** | RSS with each shared page split among the processes that map it. |
-| **Private (USS)** | Pages that only one process maps. |
-| PSS anonymous, file, and shared memory | PSS split by mapping type. File-backed PSS includes shared libraries. |
+A figure that quectop cannot read shows as `-`. Some kernels don't let quectop read the memory details of other users' processes. PSS and Private are then missing, and RSS still works.
 
-No figure predicts exactly how much memory you free when you stop a service.
+If every figure is missing, check the service name.
 
-## Performance cost
-
-The probe queries services only when it publishes, every 30 s by default. All queries in one publication share a 100 ms budget. On a busy service, one kernel `smaps_rollup` read can take longer than that.
+For exactly where each value comes from, see the [probe reference](../reference/probe.md#services).

@@ -1,96 +1,100 @@
-# Build and test on Windows
+# Run quectop on Windows
 
-The experimental Windows probe and hub use the same version, protocol and history files as Linux. Any hub can serve probes from every platform.
-
-The binaries need 64-bit Windows 10 or later on x86-64. They are unsigned, so SmartScreen or antivirus software may question them.
+quectop runs on 64-bit Windows 10 or later, on x86-64. Windows support is experimental. A Windows machine can connect to a hub on any platform, and a hub on Windows can monitor any machine.
 
 ## Build
 
-Windows binaries are cross-compiled on Linux with GCC and MinGW-w64 13 or later, Bun and Python 3:
+There is no ready-made download for Windows yet. You build the programs on Linux with GCC and MinGW-w64 13 or later, [Bun](https://bun.sh) and Python 3:
 
 ```sh
 make CC=x86_64-w64-mingw32-gcc release
 ```
 
-The archive is `dist/quectop_VERSION_windows-amd64.zip`. To build just the probe, run `make CC=x86_64-w64-mingw32-gcc quectop.exe`.
+This creates `dist/quectop_VERSION_windows-amd64.zip`. Copy it to the Windows machine and extract it.
 
-On the Windows machine, with Python 3 installed, run the check from the repository root:
+The programs are not signed, so Windows SmartScreen or your antivirus may warn you about them.
 
-```powershell
-python test\windows.py C:\path\to\binaries --services EventLog,Spooler
-```
+## Start quectop
 
-It uses a temporary directory and loopback networking.
+1. Open PowerShell as administrator in the folder with the extracted programs, and copy them to `Program Files`. Other users cannot change files there.
 
-Add `--managed` to test the service commands too. In an administrator terminal it installs and removes the real services, so use a machine without quectop. Otherwise it tests `--user`.
+	```powershell
+	mkdir "$env:ProgramFiles\quectop"
+	copy quectop.exe, quectop-hub.exe "$env:ProgramFiles\quectop"
+	cd "$env:ProgramFiles\quectop"
+	```
 
-## Start the services
+2. Add this machine to your hub. If the hub runs on another machine, run `quectop-hub add desktop` there. To run the hub on this machine, start it first:
 
-The commands match Linux. Copy the programs to a folder in Program Files on the system drive, where other accounts cannot replace them. In an administrator terminal, without `sudo`, run
+	```powershell
+	.\quectop-hub.exe up
+	.\quectop-hub.exe add desktop
+	```
 
-```powershell
-mkdir "$env:ProgramFiles\quectop"
-copy quectop.exe, quectop-hub.exe "$env:ProgramFiles\quectop"
-cd "$env:ProgramFiles\quectop"
-.\quectop-hub.exe up
-.\quectop-hub.exe add desktop
-```
+3. Run the command that the hub prints, without `sudo` and with `.\quectop.exe`:
 
-On the probe, run the printed command in PowerShell without `sudo`, such as `echo qt2_… | .\quectop.exe up --stdin`. [Monitor another machine](monitor-another-machine.md) covers tokens, the dashboard and revocation. [Run at boot](run-at-boot.md#lifecycle) covers `status`, `set` and `down`.
+	```powershell
+	echo qt2_… | .\quectop.exe up --stdin
+	```
 
-`up` registers a Windows service that starts at boot, restarts after a failure and runs as its own unprivileged account. `down` removes the service. Settings, keys and data stay.
+quectop is now a Windows service. It starts with Windows and restarts if it fails.
 
-| Program | Account | Settings, credentials and data |
-| --- | --- | --- |
-| Probe | `NT SERVICE\quectop` | `C:\ProgramData\quectop-managed` |
-| Hub | `NT SERVICE\quectop-hub` | `C:\ProgramData\quectop-hub-managed` |
-
-Errors appear in Event Viewer under **Windows Logs > Application**. Windows Firewall blocks remote probes until you allow them on the hub:
+If other machines connect to a hub on this machine, allow them through Windows Firewall:
 
 ```powershell
 New-NetFirewallRule -DisplayName quectop-hub -Direction Inbound -Protocol TCP -LocalPort 7070 -Action Allow
 ```
 
-With `--user`, from a normal terminal, each program runs as you and starts when you sign in. Nothing restarts it after a failure until then, and signing out can lose the last minute of samples. Settings and data live under `%LOCALAPPDATA%\quectop\managed` and `%LOCALAPPDATA%\quectop-hub\managed`.
+### Without administrator rights
 
-Run `down` before replacing a program, because Windows locks running files.
+Add `--user` to each command and use a normal PowerShell window. quectop then runs as you and starts when you sign in. If it fails, it stays stopped until you sign in again. When you sign out, you can lose the last minute of readings.
 
-## Run in the foreground
+## Manage quectop
 
-In separate terminals, run
+`status`, `set`, `up` and `down` work [as they do on Linux](run-at-boot.md#manage-the-service), without `sudo`.
 
-```powershell
-.\quectop-hub.exe run --http 127.0.0.1:7080
-.\quectop.exe run --hub 127.0.0.1:7070
-```
+| | Service | With `--user` |
+| --- | --- | --- |
+| Settings, keys and history | `C:\ProgramData\quectop-managed` | `%LOCALAPPDATA%\quectop\managed` |
+| Account | `NT SERVICE\quectop` | Yours |
 
-Open <http://127.0.0.1:7080/>. CPU and network rates need a second sample. The default publication period is 30 seconds.
+For the hub, replace `quectop` with `quectop-hub`.
 
-Data goes to `%LOCALAPPDATA%\quectop\data` and `%LOCALAPPDATA%\quectop-hub\data`. The hub keeps device keys in `%LOCALAPPDATA%\quectop-hub\keys`. Without a key, the computer name serves as the loopback device ID. A key file must be closed to accounts other than its owner, SYSTEM and Administrators.
+Errors from the service are in Event Viewer, under **Windows Logs > Application**.
 
-## Measurements
+To install a new version, run `down`, replace the programs, and run `up`. Windows cannot replace a program while it is running.
 
-- CPU busy, user and system shares cover every processor group.
-- Each frequency series is the nominal clock times **% Processor Performance**, averaged over the interval. It can exceed the nominal clock. A core that stayed idle leaves a gap.
-- Used RAM is physical memory minus available pages. Swap is the used share of all page files.
-- Network rates cover adapters with a physical connector. Use `--interface "Ethernet 2"` for one adapter. Names longer than 15 bytes are shortened. When the adapters change, the probe [converts its history](../reference/data-formats.md#convert-to-new-devices) at startup.
-- Disk I/O, busy share and latency cover physical disks without removable media, except mounted disk images. The name `disk0` is Disk 0 in Task Manager. Use `--drive disk2` to select another disk.
-- Disk capacity covers fixed drives with a letter. Use `--disk E:\` for a removable drive or a volume mounted in a folder.
+## Track Windows services
 
-Not available: temperature, pressure stalls, I/O wait, steal, OOM kills and swap activity. Windows exposes core temperatures only to kernel drivers, and counts page file reads together with other file reads.
-
-## Monitor services
-
-Use service names, not display names:
+To see the state, memory and CPU use of Windows services, list them with `--services`. Use the service name, not the display name:
 
 ```powershell
 .\quectop.exe set --services "EventLog,Spooler"
 ```
 
-RSS, private memory and CPU use add up the service's process and its descendants. A child process that has exited no longer counts. Services that share one `svchost.exe` each report the whole process. Uptime is the age of the service's process.
+## What is different on Windows
 
-## Limits
+- quectop cannot read temperatures on Windows.
+- Windows does not report pressure, I/O wait, steal, out-of-memory kills or swap activity. The dashboard hides those charts.
+- The probe finds the hub through DNS over IPv4 or the hosts file. Local names such as `hub.local`, and names that only your VPN knows, do not work. Use an IP address instead.
+- The hub's data must be on an NTFS drive.
 
-- Hub names resolve through the hosts file and the configured IPv4 DNS servers, for both IPv4 and IPv6 addresses. VPN name rules, mDNS and NetBIOS names do not apply.
-- A program that opens a snapshot without sharing deletion delays its replacement until the next publication.
-- The hub needs a data directory on NTFS or another volume that reports exact name case.
+For how each value is measured, see [Metrics on macOS and Windows](../reference/macos-windows.md).
+
+## Uninstall
+
+1. Remove the services. Skip the second command if this machine has no hub.
+
+	```powershell
+	.\quectop.exe down
+	.\quectop-hub.exe down
+	```
+
+2. Delete the programs, settings and history:
+
+	```powershell
+	cd \
+	Remove-Item -Recurse "$env:ProgramFiles\quectop", "$env:ProgramData\quectop-managed"
+	```
+
+	For the hub, also delete `$env:ProgramData\quectop-hub-managed`.

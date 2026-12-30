@@ -1,6 +1,8 @@
 # Architecture
 
-This document describes the components of quectop, how data moves between them, and the reasons for the main design decisions. quectop targets machines with limited memory, CPU, and flash storage, so the monitor itself must use few resources. Most decisions below follow from that requirement.
+This page explains how quectop works inside, and why. It is for people who want to change quectop or are curious about it. You don't need it to use quectop.
+
+quectop is made for machines with little memory, CPU, and flash storage, so the monitor itself must use as little as possible. Most decisions below follow from that.
 
 ## Components
 
@@ -19,7 +21,7 @@ This document describes the components of quectop, how data moves between them, 
 | `quectop-hub` (the hub) | Accepts connections from probes. It keeps an exact copy of each device's files in a directory that is also a website. |
 | Dashboard | HTML, CSS, and JavaScript. The browser downloads the binary data files and decodes them. |
 
-The probe always opens the connection to the hub. The hub never connects to a device. As a result, a device needs no open port, and a device behind NAT needs no additional configuration.
+The probe always opens the connection to the hub. The hub never connects to a device. A device therefore needs no open port, and works behind NAT without extra setup.
 
 ## Data ownership
 
@@ -122,8 +124,8 @@ Every connection uses the [Noise](https://noiseprotocol.org/) handshake `Noise_N
 ### Known limitations
 
 - The device ID is sent unencrypted, because the hub needs it to select the key.
-- Foreground and static servers bypass managed authentication. Use an HTTPS reverse proxy for remote access.
-- A client without a key can occupy all 64 probe slots with slow connections.
+- A hub started with `run`, or another web server that serves the data directory, has no sign-in.
+- A client without a key can still open connections. When all 64 slots are taken, the oldest connection that has not proven its key gives way.
 
 ## Design constraints
 
