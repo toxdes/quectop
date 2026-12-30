@@ -8,15 +8,19 @@ and protocol rejection. Hand-written probes and hubs speak Noise through the
 independent noiseprotocol package."""
 
 import argparse
+import functools
 import http.client
+import http.server
 import os
 from pathlib import Path
 import shlex
 import socket
+import socketserver
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from noise.connection import NoiseConnection
@@ -442,28 +446,23 @@ def check_keys(command, probe_command, root, ring_headers):
         assert result.returncode == 1 and expected in result.stderr, (args, result.stderr)
 
 
+class StaticHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+
 def check_static_server(directory, identity):
     """DATA is a plain document root: an unrelated static server can serve the dashboard."""
-    port = free_port()
-    server = subprocess.Popen(['python3', '-m', 'http.server', str(port), '--bind', '127.0.0.1',
-                               '--directory', str(directory)],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        wait(lambda: server.poll() is None and port_open(port), 'static server did not start')
-        for path in ('/', '/app.js', '/style.css', '/hosts.txt', f'/h/{identity}/live.v2.bin',
-                     f'/h/{identity}/disks.v2.bin', *(f'/h/{identity}/{ring}' for ring in RINGS)):
-            assert get(port, path)[0] == 200, path
-    finally:
-        server.terminate()
-        server.wait(timeout=5)
-
-
-def port_open(port):
-    try:
-        socket.create_connection(('127.0.0.1', port)).close()
-        return True
-    except OSError:
-        return False
+    handler = functools.partial(StaticHandler, directory=directory)
+    # HTTPServer looks up its host name before it listens, which can take long on macOS.
+    with socketserver.TCPServer(('127.0.0.1', 0), handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            for path in ('/', '/app.js', '/style.css', '/hosts.txt', f'/h/{identity}/live.v2.bin',
+                         f'/h/{identity}/disks.v2.bin', *(f'/h/{identity}/{ring}' for ring in RINGS)):
+                assert get(server.server_address[1], path)[0] == 200, path
+        finally:
+            server.shutdown()
 
 
 def check_protocol(hub, ring_headers, live):
