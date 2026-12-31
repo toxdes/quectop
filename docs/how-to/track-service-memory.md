@@ -10,7 +10,14 @@ On the machine, list the services you want to track:
 sudo quectop set --services nginx,postgresql,my-app
 ```
 
-Use the names that `systemctl` shows. On Alpine, use the names in `/etc/init.d`.
+Which names to use depends on the system:
+
+| System | Names | Example |
+| --- | --- | --- |
+| Linux with systemd | As `systemctl` shows them | `nginx,postgresql` |
+| Alpine Linux | As in `/etc/init.d` | `nginx,postgresql` |
+| macOS | The launchd label, with `user/` or `system/` before it | `user/com.apple.Finder,system/com.apple.logd` |
+| Windows | The service name, not the display name | `"EventLog,Spooler"` |
 
 The dashboard now has a **Services** panel for that machine. To change the list, run the command again with all the services you want.
 
@@ -33,6 +40,8 @@ CPU use is measured since the last update. 100% is one CPU core.
 
 A figure that quectop cannot read shows as `-`. Some kernels don't let quectop read the memory details of other users' processes. PSS and Private are then missing, and RSS still works.
 
+On macOS, quectop can measure only the processes of the account it runs as. To measure your own jobs, [run it with `--user`](run-at-boot.md#run-without-root).
+
 If every figure is missing, check the service name.
 
-For exactly where each value comes from, see the [probe reference](../reference/probe.md#services).
+For exactly where each value comes from, see the reference for [Linux](../reference/probe.md#services), [macOS](../reference/macos-windows.md#launchd-jobs) or [Windows](../reference/macos-windows.md#services).

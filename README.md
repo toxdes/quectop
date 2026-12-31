@@ -17,20 +17,13 @@ Connections between the probes and the hub are encrypted, and each machine has i
 
 ## Install
 
-Install the probe on each machine you want to monitor, and the hub on the machine that will serve the dashboard. The hub package includes the probe.
+Follow the instructions for your system:
 
-The first time, follow the link for your distribution to add the package repository.
-
-| Distribution | Probe | Hub |
-| --- | --- | --- |
-| [Debian and Ubuntu](docs/how-to/install.md#debian-and-ubuntu) | `sudo apt install quectop` | `sudo apt install quectop-hub` |
-| [Fedora and RHEL](docs/how-to/install.md#fedora-and-rhel) | `sudo dnf install quectop` | `sudo dnf install quectop-hub` |
-| [Arch Linux](docs/how-to/install.md#arch-linux) | `yay -S quectop-bin` | `yay -S quectop-bin quectop-hub-bin` |
-| [Alpine Linux](docs/how-to/install.md#alpine-linux) | `apk add quectop` | `apk add quectop-hub` |
-
-You can also [download the binaries](docs/how-to/install.md#direct-download) or [build from source](docs/how-to/build-from-source.md).
-
-quectop needs Linux 5.1 or later. Packages are available for x86-64 and 64-bit ARM. For 32-bit ARM, build from source. There are also experimental builds for [macOS](docs/how-to/macos.md) and [Windows](docs/how-to/windows.md).
+| System | Instructions |
+| --- | --- |
+| Linux | [Debian and Ubuntu](docs/how-to/install.md#debian-and-ubuntu), [Fedora and RHEL](docs/how-to/install.md#fedora-and-rhel), [Arch Linux](docs/how-to/install.md#arch-linux), [Alpine Linux](docs/how-to/install.md#alpine-linux), [other distributions](docs/how-to/install.md#other-distributions) |
+| macOS (experimental) | [Install on macOS](docs/how-to/install.md#macos) |
+| Windows (experimental) | [Install on Windows](docs/how-to/install.md#windows) |
 
 If you are still on version 0.1.0, read the [upgrade guide](docs/how-to/upgrade.md#from-010) first.
 

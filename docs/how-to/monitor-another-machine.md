@@ -36,7 +36,7 @@ After a few seconds, it prints `Connected to` and the hub's address. The machine
 
 The `qt2_…` part is a token that works once and expires after 10 minutes. Until you use it, treat it like a password. To keep it out of your shell history, run `sudo quectop up` on its own and paste the token when asked.
 
-On a MacBook, [run the command with `--user`](macos.md#as-yourself). On Windows, run it in PowerShell as administrator, without `sudo`.
+On a MacBook, [run the command with `--user`](install.md#macos). On Windows, [run it in PowerShell](install.md#windows) without `sudo`.
 
 ## Register a device in the dashboard
 
@@ -64,6 +64,7 @@ sudo quectop status
 | --- | --- |
 | The probe stays `disconnected` | Check that the hub is running, that the address is right, and that the firewall allows TCP port 7070. The probe keeps trying, so you don't need to restart it. |
 | The hub address is wrong | Run `sudo quectop set --hub HOST:7070` on the probe. For machines you add later, run `sudo quectop-hub set --advertise HOST:7070` on the hub. |
+| A Windows machine cannot find the hub by name | Use the hub's IP address. Local names such as `hub.local`, and names that only your VPN knows, do not work on Windows. |
 | The token expired | In **Settings**, select **New command** beside the device. On the command line, run `sudo quectop-hub revoke web1`, then add it again. |
 | The command was interrupted | Run the same command again on the same machine. |
 

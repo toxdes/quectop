@@ -7,7 +7,7 @@ To build quectop, you need:
 - Python 3
 - [Bun](https://bun.sh), which bundles the dashboard
 
-These steps are for Linux. See also [macOS](macos.md#build) and [Windows](windows.md#build).
+To build on or for another system, see [macOS](#macos) and [Windows](#windows).
 
 ## Build for this machine
 
@@ -47,6 +47,26 @@ scp dist/quectop-linux-arm64/quectop user@device.example.com:
 
 Always use `-B` when you switch to another compiler or architecture, so that `make` rebuilds everything.
 
+## macOS
+
+Install the Xcode Command Line Tools, Bun and Python 3 on the Mac, then run this in the repository:
+
+```sh
+make
+```
+
+If you need only the probe, run `make quectop`, which doesn't need Bun or Python.
+
+## Windows
+
+You build the Windows programs on Linux. Install MinGW-w64 with GCC 13 or later, then run:
+
+```sh
+make -B CC=x86_64-w64-mingw32-gcc release
+```
+
+This creates `dist/quectop_VERSION_windows-amd64.zip`.
+
 ## Create an archive
 
 To pack both programs into `dist/quectop-TARGET.tar.gz`, run:
@@ -59,5 +79,6 @@ make release
 
 ## Next steps
 
+- Install the programs on [macOS](install.md#macos) or [Windows](install.md#windows)
 - [Run the tests](run-the-tests.md)
 - [Use your own service manager](run-at-boot.md#use-your-own-service-manager) to start quectop at boot

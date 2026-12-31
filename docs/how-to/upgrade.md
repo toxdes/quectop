@@ -30,7 +30,15 @@ If you are on version 0.1.0, follow [From 0.1.0](#from-010) instead.
 
 3. Run `sudo quectop status` to check that the machine is connected again, and reload any open dashboard.
 
-If you downloaded the binaries, [download the new version](install.md#direct-download), replace the old files, and restart quectop.
+## Upgrade without a package
+
+If you [downloaded the programs](install.md#other-distributions) or built them yourself:
+
+1. If you started quectop with `up`, run `sudo quectop down`.
+2. Replace the old programs with the new ones.
+3. Start quectop again, for example with `sudo quectop up`.
+
+Do the same for `quectop-hub`. On Windows, leave out `sudo`. If you set quectop up with `--user`, add `--user` and leave out `sudo`.
 
 ## From 0.1.0
 

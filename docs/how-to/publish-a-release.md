@@ -6,7 +6,7 @@ You need Git, [uv](https://docs.astral.sh/uv/), and Docker Buildx with support f
 
 	- `VERSION`
 	- `packaging/PKGBUILD`, `packaging/PKGBUILD.source`, `packaging/hub/PKGBUILD`, and `packaging/hub/PKGBUILD.source`
-	- the [download example](install.md#direct-download)
+	- the [download example](install.md#other-distributions)
 	- the [changelog](../../CHANGELOG.md)
 
 2. [Check the packages](#check-the-packages), then merge the release PR into `main`.
