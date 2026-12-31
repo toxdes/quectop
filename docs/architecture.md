@@ -33,9 +33,9 @@ This design limits the effect of outages. While the network or the hub is unavai
 
 The compiler selects the platform in `platform.h`. On Linux both binaries call the kernel directly through `linux/runtime.h`. `linux/start.S` and `linux/boot.c` replace the C runtime startup code. `runtime.h` supplies the few helpers that libc would otherwise provide. Linux-only source files live under `linux/`.
 
-The experimental [macOS build](how-to/macos.md) uses libSystem, Mach, BSD sockets and `poll`. Only the probe links IOKit and CoreFoundation. On Apple Silicon it resolves IOReport at runtime for CPU clocks. macOS source files live under `darwin/`. The platform-specific samplers feed the same encoders, and the hub infers available metrics from the snapshots it receives.
+The experimental [macOS build](how-to/install.md#macos) uses libSystem, Mach, BSD sockets and `poll`. Only the probe links IOKit and CoreFoundation. On Apple Silicon it resolves IOReport at runtime for CPU clocks. macOS source files live under `darwin/`. The platform-specific samplers feed the same encoders, and the hub infers available metrics from the snapshots it receives.
 
-The experimental [Windows build](how-to/windows.md) has no C runtime either. Files and sampling mostly use `ntdll`, clocks read the page the kernel shares with every process, and sockets use Winsock. Its source files live under `windows/`.
+The experimental [Windows build](how-to/install.md#windows) has no C runtime either. Files and sampling mostly use `ntdll`, clocks read the page the kernel shares with every process, and sockets use Winsock. Its source files live under `windows/`.
 
 ### Reasons for avoiding libc
 

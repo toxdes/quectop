@@ -14,8 +14,8 @@ Works with 0.2.0 in either direction. Upgrade the hub and probes in any order. A
 8. fix(history) Reject truncated v1 history before reading past its end.
 9. feat(packaging) Restrict the system services further: fewer system calls, address families and devices. Disable core dumps and new privileges under OpenRC.
 10. docs Add a [security policy](SECURITY.md).
-11. feat(macos) Add experimental probe and hub builds for Apple Silicon and Intel, managed by launchd. See the [macOS guide](docs/how-to/macos.md).
-12. feat(windows) Add an experimental probe and hub for x86-64, managed as Windows services. See the [Windows guide](docs/how-to/windows.md).
+11. feat(macos) Add experimental probe and hub builds for Apple Silicon and Intel, managed by launchd. See [Install on macOS](docs/how-to/install.md#macos).
+12. feat(windows) Add an experimental probe and hub for x86-64, managed as Windows services. See [Install on Windows](docs/how-to/install.md#windows).
 13. feat(dashboard) Hide metrics that a device does not report.
 
 ## 0.2.0

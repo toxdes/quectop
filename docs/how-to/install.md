@@ -1,10 +1,17 @@
 # Install quectop
 
-Install `quectop` on each machine you want to monitor. On the machine that will serve the dashboard, install `quectop-hub`, which includes `quectop`.
+Install `quectop`, the probe, on each machine you want to monitor. On the machine that will serve the dashboard, install `quectop-hub`, the hub. The hub package includes the probe.
 
-The packages support x86-64 and 64-bit ARM. For 32-bit ARM, [build from source](build-from-source.md#cross-compile-for-arm).
+- [Linux](#linux): [Debian and Ubuntu](#debian-and-ubuntu), [Fedora and RHEL](#fedora-and-rhel), [Arch Linux](#arch-linux), [Alpine Linux](#alpine-linux), [other distributions](#other-distributions)
+- [macOS](#macos)
+- [Windows](#windows)
+- [Uninstall](#uninstall)
 
-## Debian and Ubuntu
+## Linux
+
+quectop needs Linux 5.1 or later. The packages support x86-64 and 64-bit ARM. For 32-bit ARM, [build from source](build-from-source.md#cross-compile-for-arm).
+
+### Debian and Ubuntu
 
 1. Add the Toxdes package repository:
 
@@ -34,7 +41,7 @@ The packages support x86-64 and 64-bit ARM. For 32-bit ARM, [build from source](
 
 Next, [start quectop](#next-steps).
 
-## Fedora and RHEL
+### Fedora and RHEL
 
 1. Add the Toxdes package repository:
 
@@ -60,7 +67,7 @@ Next, [start quectop](#next-steps).
 
 Next, [start quectop](#next-steps).
 
-## Arch Linux
+### Arch Linux
 
 quectop is in the [AUR](https://aur.archlinux.org/packages?K=quectop). These commands use `yay`, but any AUR helper works.
 
@@ -72,7 +79,7 @@ quectop is in the [AUR](https://aur.archlinux.org/packages?K=quectop). These com
 
 Next, [start quectop](#next-steps).
 
-## Alpine Linux
+### Alpine Linux
 
 Run these commands as root.
 
@@ -92,9 +99,9 @@ Run these commands as root.
 
 Next, [start quectop](#next-steps).
 
-## Direct download
+### Other distributions
 
-If there is no package for your distribution, download the binaries. You start them yourself, and they are not set up to run at boot.
+Download the programs. You start them yourself, and they are not set up to run at boot.
 
 1. Download the probe and its checksum:
 
@@ -130,11 +137,84 @@ Open <http://127.0.0.1:7080/> to see the dashboard. Press Ctrl+C to stop either 
 
 > **Warning:** A dashboard started with `run` has no sign-in. Keep it on `127.0.0.1`.
 
+## macOS
+
+quectop runs on Apple Silicon and Intel Macs with macOS 11 or later. macOS support is experimental, and there is no ready-made download yet.
+
+1. [Build quectop](build-from-source.md#macos) on your Mac.
+2. Copy the programs to `/usr/local/bin`. Leave out `quectop-hub` if you don't need the hub.
+
+	```sh
+	sudo mkdir -p /usr/local/bin
+	sudo install -m 0755 quectop quectop-hub /usr/local/bin/
+	```
+
+On a Mac that is always on, or that runs the hub, continue with the [quick start](../../README.md#quick-start). The commands are the same as on Linux. If the macOS firewall is on, allow incoming connections for `quectop-hub`.
+
+On a MacBook or a desktop Mac, you can run the probe without `sudo`. It then runs while you are signed in:
+
+1. On your hub, run `sudo quectop-hub add macbook`. It prints a command.
+2. Run that command on the Mac without `sudo`, and add `--user` to the end:
+
+	```sh
+	echo qt2_… | quectop up --stdin --user
+	```
+
+3. If macOS asks whether quectop can find devices on your local network, allow it.
+
+## Windows
+
+quectop runs on 64-bit Windows 10 or later, on x86-64. Windows support is experimental, and there is no ready-made download yet.
+
+1. [Build the Windows programs](build-from-source.md#windows) on Linux. Copy the `.zip` file to the Windows machine and extract it.
+
+	The programs are not signed, so Windows SmartScreen or your antivirus may warn you about them.
+
+2. Open PowerShell as administrator in the folder with the extracted programs, and copy them to `Program Files`:
+
+	```powershell
+	mkdir "$env:ProgramFiles\quectop"
+	copy quectop.exe, quectop-hub.exe "$env:ProgramFiles\quectop"
+	cd "$env:ProgramFiles\quectop"
+	```
+
+3. Add this machine to your hub. If the hub runs on another machine, run `quectop-hub add desktop` there. To run the hub on this machine, start it first:
+
+	```powershell
+	.\quectop-hub.exe up
+	.\quectop-hub.exe admin enable
+	.\quectop-hub.exe add desktop
+	```
+
+	Save the admin key that the second command prints. You need it to sign in to the dashboard at <http://127.0.0.1:7080/>.
+
+4. Run the command that `add` prints, without `sudo` and with `.\quectop.exe`:
+
+	```powershell
+	echo qt2_… | .\quectop.exe up --stdin
+	```
+
+quectop now runs as a Windows service and starts with Windows.
+
+If other machines connect to a hub on this machine, allow them through Windows Firewall:
+
+```powershell
+New-NetFirewallRule -DisplayName quectop-hub -Direction Inbound -Protocol TCP -LocalPort 7070 -Action Allow
+```
+
+If you don't have administrator rights, keep the programs in a folder of your own, use a normal PowerShell window, and add `--user` to each `quectop` and `quectop-hub` command. See [Run without root](run-at-boot.md#run-without-root).
+
 ## Next steps
 
-Installing a package does not start anything. To start the hub and connect your first machine, follow the [quick start](../../README.md#quick-start).
+Installing a Linux package does not start anything. To start the hub and connect your first machine, follow the [quick start](../../README.md#quick-start).
 
 ## Uninstall
+
+`down` stops quectop and removes it from startup. If you set it up with `--user`, add `--user` to the `down` commands and leave out `sudo`.
+
+Deleting the hub's settings and history deletes its keys and the history of every machine.
+
+### Uninstall on Linux
 
 1. Stop quectop. On the hub machine, also stop the hub:
 
@@ -143,22 +223,51 @@ Installing a package does not start anything. To start the hub and connect your 
 	sudo quectop-hub down
 	```
 
-	If you set it up with `--user`, use `quectop down --user` instead.
-
 2. Remove the packages with your package manager, for example:
 
 	```sh
 	sudo apt remove quectop quectop-hub
 	```
 
-Your settings and history stay on disk. To delete them too, run:
+3. Your settings and history stay on disk. To delete them too, run:
+
+	```sh
+	sudo rm -r /etc/quectop-managed /var/lib/quectop-managed
+	```
+
+	For the hub, delete `/etc/quectop-hub-managed` and `/var/lib/quectop-hub-managed`.
+
+### Uninstall on macOS
+
+If you run quectop with `--user`:
 
 ```sh
-sudo rm -r /etc/quectop-managed /var/lib/quectop-managed
+quectop down --user
+sudo rm /usr/local/bin/quectop
+rm -r ~/.config/quectop-managed ~/.local/state/quectop-managed ~/Library/Logs/quectop.log
 ```
 
-On the hub machine, this deletes the hub's keys and the history of every machine:
+If you run it with `sudo`, also remove its account:
 
 ```sh
-sudo rm -r /etc/quectop-hub-managed /var/lib/quectop-hub-managed
+sudo quectop down
+sudo rm -r /usr/local/bin/quectop "/Library/Application Support/quectop-managed" /Library/Logs/quectop.log
+sudo dscl . -delete /Users/_quectop
+sudo dscl . -delete /Groups/_quectop
 ```
+
+For the hub, use `quectop-hub` in the commands and paths, and `_quectophub` for the account.
+
+### Uninstall on Windows
+
+In PowerShell as administrator, stop quectop and delete the programs, settings and history. Skip the `quectop-hub` line if this machine has no hub.
+
+```powershell
+cd "$env:ProgramFiles\quectop"
+.\quectop.exe down
+.\quectop-hub.exe down
+cd \
+Remove-Item -Recurse "$env:ProgramFiles\quectop", "$env:ProgramData\quectop-managed"
+```
+
+For the hub, also delete `$env:ProgramData\quectop-hub-managed`. With `--user`, the settings and history are [in your own profile](run-at-boot.md#windows).

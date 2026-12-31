@@ -2,7 +2,7 @@
 
 This page describes how the experimental macOS and Windows builds measure each value. Metrics mean the same as [on Linux](probe.md#metrics) unless this page says otherwise.
 
-To install and run quectop, see [Run quectop on macOS](../how-to/macos.md) and [Run quectop on Windows](../how-to/windows.md).
+The dashboard hides the charts for metrics that a system does not report. To install quectop, see [macOS](../how-to/install.md#macos) and [Windows](../how-to/install.md#windows).
 
 ## macOS
 
@@ -16,7 +16,7 @@ To install and run quectop, see [Run quectop on macOS](../how-to/macos.md) and [
 | Swap activity | Bytes moved to and from swap files. |
 | Network | `en*` interfaces, starting with `en0`. Use `--interface` for another one, such as `lo0`. |
 | Disk I/O and latency | Fixed physical disks, such as `disk0`, without disk images. Use `--drive` for another one. |
-| Disk capacity | Local volumes that Finder shows. FUSE volumes are always skipped. Use `--disk PATH` for one volume. |
+| Disk capacity | Local volumes that Finder shows. FUSE volumes are always skipped. Use `--disk PATH` for one volume. Volumes on the same APFS disk share their free space, so do not add them up. |
 
 Not available: I/O wait, steal, pressure, OOM kills, and disk busy.
 
@@ -59,8 +59,12 @@ If the network adapters change, the probe [converts its history](data-formats.md
 - Services that share one `svchost.exe` each report the whole process.
 - Uptime is the age of the service's process.
 
+### Hub address
+
+The probe looks up the hub's name in the hosts file and through IPv4 DNS servers. It does not support mDNS names such as `hub.local`, or names that only a VPN resolves.
+
 ### Files
 
-`run` stores data in `%LOCALAPPDATA%\quectop\data` and `%LOCALAPPDATA%\quectop-hub\data`. The hub reads device keys from `%LOCALAPPDATA%\quectop-hub\keys`. Only the owner, SYSTEM, and Administrators may have access to a key file.
+`run` stores data in `%LOCALAPPDATA%\quectop\data` and `%LOCALAPPDATA%\quectop-hub\data`. The hub reads device keys from `%LOCALAPPDATA%\quectop-hub\keys`. Only the owner, SYSTEM, and Administrators may have access to a key file. The hub's data directory must be on an NTFS drive.
 
 If another program keeps a snapshot file open, the probe replaces it at the next publication instead.
