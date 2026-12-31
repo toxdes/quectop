@@ -1,44 +1,60 @@
 # Install with Homebrew
 
-Once the formulae are published, install the probe on a MacBook and start it as yourself:
+> **Note:** The Homebrew packages are not published yet. Until then, [build quectop from source](macos.md#build).
+
+## Install on a MacBook
+
+1. Install the probe:
+
+	```sh
+	brew install toxdes/tap/quectop
+	```
+
+2. On your hub, run `sudo quectop-hub add macbook`. It prints a command.
+3. Run that command on the MacBook without `sudo`, and add `--user` to the end:
+
+	```sh
+	echo qt2_… | quectop up --stdin --user
+	```
+
+quectop now starts whenever you sign in.
+
+## Install the hub on an always-on Mac
+
+1. Install the hub. This installs the probe too.
+
+	```sh
+	brew install toxdes/tap/quectop-hub
+	```
+
+2. Start the hub and add this Mac to it:
+
+	```sh
+	sudo quectop-hub up
+	sudo quectop-hub add macbook --advertise 127.0.0.1
+	```
+
+3. Run the command that it prints.
+
+To add more machines later, run `sudo quectop-hub add NAME --advertise HOST`, where `HOST` is an address that they can reach. See [Monitor another machine](monitor-another-machine.md).
+
+## Upgrade
+
+After `brew upgrade`, restart quectop to use the new version:
 
 ```sh
-brew install toxdes/tap/quectop
-echo qt2_… | quectop up --stdin --user
+quectop down --user && quectop up --user
 ```
 
-`qt2_…` stands for the token from `quectop-hub add` on the hub.
+If you started it with `sudo`, use `sudo quectop down && sudo quectop up`. Do the same for `quectop-hub`.
 
-On an always-on Mac, install the hub and its probe dependency together:
+## Uninstall
+
+Run `down` for each program before you uninstall it:
 
 ```sh
-brew install toxdes/tap/quectop-hub
-sudo quectop-hub up
-sudo quectop-hub add macbook --advertise 127.0.0.1
+quectop down --user
+brew uninstall quectop
 ```
 
-Run the printed command to connect this Mac's probe. See
-[the macOS guide](macos.md#start-the-services) for accounts and storage.
-
-After `brew upgrade`, run `quectop down --user && quectop up --user` to start the new version,
-or `sudo quectop down && sudo quectop up` for a system service. Do the same for `quectop-hub`.
-Run `down` for both before uninstalling.
-
-## Prepare a release
-
-Build both architectures from the same tagged source on macOS. The generator
-reads `VERSION`, checks each archive's executables and calculates its SHA-256.
-
-```sh
-make -B release TARGET=darwin-arm64
-make -B release TARGET=darwin-amd64
-python3 packaging/homebrew/generate.py --output dist/Formula
-```
-
-Upload the two `dist/quectop_<version>_darwin-*.tar.gz` files to the release
-directory before updating `Formula/` in `toxdes/homebrew-tap`. The default
-directory is `https://packages.toxdes.com/releases`. Override it with
-`--base-url`. Generation is local and publishes nothing.
-
-The linker applies ad hoc signatures. They provide no Developer ID or
-notarization. Gatekeeper may block quarantined downloads.
+Your settings and history stay on the Mac. [Run quectop on macOS](macos.md#start-quectop) lists where they are.

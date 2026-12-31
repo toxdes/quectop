@@ -1,43 +1,79 @@
 # Run quectop at boot
 
-[Install the packages](install.md) for your distribution. They supply systemd units on Debian, Ubuntu, Fedora, RHEL and Arch Linux, and OpenRC scripts on Alpine.
+If you installed quectop from a package, `quectop up` starts it now and at every boot. The same goes for `quectop-hub up`. This guide covers the everyday commands, running without root, and using your own service manager.
 
-[Connect a probe to the hub](monitor-another-machine.md) to start both services and enable them at boot. Run the commands as root or use `sudo` or `doas`.
+If you haven't connected your first machine yet, start with [Monitor another machine](monitor-another-machine.md).
 
-## Lifecycle
+## Manage the service
 
-Both programs accept the same service commands. Replace `quectop` below with `quectop-hub` for the hub.
+The probe and the hub share these commands. For the hub, type `quectop-hub` in place of `quectop`.
 
-- `quectop status` shows service and boot state. Run as administrator for connection and settings details.
-- `quectop up` enables automatic startup and starts the service. Repeating it reuses the saved settings.
-- `quectop set --publish-ms 60000` updates a probe. A changed configuration restarts a running service and leaves a stopped service stopped.
-- `quectop down` stops and disables the service. It keeps settings, keys and data.
+| Command | What it does |
+| --- | --- |
+| `sudo quectop status` | Shows whether quectop is running, whether it is connected, and its settings. |
+| `sudo quectop up` | Starts quectop now and at every boot. |
+| `sudo quectop down` | Stops quectop and keeps it from starting at boot. Your settings and history stay. |
+| `sudo quectop set OPTION VALUE` | Changes a setting. |
 
-The CLI exits after contacting the service manager. It waits up to five seconds for readiness after startup. A pending probe keeps sampling and retries the hub automatically. On a manager timeout, check status before retrying. Use `journalctl -u quectop` on systemd or `rc-service quectop status` on OpenRC.
+For example, to send data to the hub once a minute instead of every 30 seconds:
 
-## Accounts and storage
+```sh
+sudo quectop set --publish-ms 60000
+```
 
-| Program | Account | Settings and credentials | Default data |
-| --- | --- | --- | --- |
-| Probe | `quectop-probe` | `/etc/quectop-managed` | `/var/lib/quectop-managed` |
-| Hub | `quectop-hub` | `/etc/quectop-hub-managed` | `/var/lib/quectop-hub-managed/site` |
+quectop saves the setting and restarts if it was running. For all the options, see the [probe](../reference/probe.md#options) and [hub](../reference/hub.md) reference.
 
-[macOS](macos.md#start-the-services) and [Windows](windows.md#start-the-services) use the same commands with their own accounts and paths.
+To read the logs on a systemd distribution, run:
 
-On systemd the package supplies sysusers and tmpfiles rules. On OpenRC the first `up` prepares the account and directories. Reserve each service account and group for its program. Root owns the system settings, the admin verifier, and the probe key. The hub can update its registry and shared boards inside `/etc/quectop-hub-managed/.devices/`. Keep keys outside the dashboard directory. Custom data directories must be writable by the corresponding account.
+```sh
+sudo journalctl -u quectop
+```
 
-To clear an optional setting such as `--services`, `--live-dir` or `--cors`, stop the service with `down`. Back up the managed `options` file privately, remove the corresponding line, preserve ownership and permissions, then run `up`. Leave the history layout and `.keys` unchanged. See [credential replacement](monitor-another-machine.md#revoke-a-device) for re-enrollment.
+## Remove a setting
 
-## Without root
+`set` can change a setting, but it cannot remove one such as `--services`. To remove it:
 
-With a systemd user manager and the packaged user units, add `--user` to each administration command, including `add`. The service runs as your account. It starts at login unless lingering is enabled. User settings live under `~/.config/PROGRAM-managed` and data under `~/.local/state/PROGRAM-managed`, with a `site` subdirectory for the hub. Substitute the binary name for `PROGRAM`.
+1. Run `sudo quectop down`.
+2. Open `/etc/quectop-managed/options` with `sudo` and delete the line for that setting. For the hub, the file is `/etc/quectop-hub-managed/options`.
+3. Run `sudo quectop up`.
 
-## Other supervisors and standalone binaries
+## Run without root
 
-Use `quectop run` or `quectop-hub run` with explicit options under your supervisor. Run each as an unprivileged account. Configure restart and boot behavior there. Foreground commands ignore managed settings. See the [probe](../reference/probe.md) and [hub](../reference/hub.md) references.
+On distributions with systemd, you can run quectop as your own user. Add `--user` to every command and leave out `sudo`:
 
-## Access and removal
+```sh
+quectop up --user
+quectop status --user
+```
 
-The probe account needs search permission on every directory leading to a `--disk` path. Paths inside private home directories may be inaccessible.
+quectop then starts when you log in. To start it at boot instead, run:
 
-Run `quectop down` or `quectop-hub down` before removing an Alpine or Arch package. For user services, run the corresponding command with `--user` before removing any package. DEB and RPM removal stops and disables managed system services. Settings, credentials and history remain on disk.
+```sh
+sudo loginctl enable-linger $USER
+```
+
+## Where quectop keeps its files
+
+The packaged services do not run as root. Each one has its own account.
+
+| | Probe | Hub |
+| --- | --- | --- |
+| Account | `quectop-probe` | `quectop-hub` |
+| Settings and keys | `/etc/quectop-managed` | `/etc/quectop-hub-managed` |
+| History | `/var/lib/quectop-managed` | `/var/lib/quectop-hub-managed/site` |
+
+With `--user`, settings are in `~/.config/quectop-managed` and history is in `~/.local/state/quectop-managed`. The hub uses `quectop-hub-managed` in the same places.
+
+If you set your own `--data-dir`, the account must be able to write to it.
+
+[macOS](macos.md#start-quectop) and [Windows](windows.md#start-quectop) use other locations.
+
+## Use your own service manager
+
+If you use a different service manager, or you downloaded the binaries, have it start `quectop run` or `quectop-hub run` with the options you need. For example:
+
+```sh
+quectop run --hub hub.example.com:7070 --key-file /etc/quectop/key
+```
+
+`run` stays in the foreground and ignores settings saved with `up` and `set`. Run it as a normal user, not as root. A hub that accepts other machines needs a [keys file](../reference/hub.md#keys-file).

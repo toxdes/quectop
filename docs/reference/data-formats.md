@@ -20,7 +20,7 @@ After a schema change, the probe writes new file names in the same directory. Fi
 
 ### Schema policy
 
-Every layout change bumps the schema version. Readers decode only the current version. Each schema change ships a conversion from the previous version only, `v(n-1)` to `v(n)`, and later releases keep it. At startup, the probe and hub run the conversions in order, each one when its source files exist and its target files do not. A direct conversion across several versions is added only when a stepwise one cannot keep the data. The application version, 0.2.0, is separate from the schema version.
+Every layout change bumps the schema version. Readers decode only the current version. Each schema change ships a conversion from the previous version only, `v(n-1)` to `v(n)`, and later releases keep it. At startup, the probe and hub run the conversions in order, each one when its source files exist and its target files do not. A direct conversion across several versions is added only when a stepwise one cannot keep the data. The schema version is separate from the version of quectop.
 
 ## Metrics
 
@@ -203,7 +203,7 @@ At startup, the probe converts the five v1 history files in its data directory. 
 - Each file is written to a temporary name, then renamed, so an interrupted conversion restarts cleanly. A version 2 file that exists is never overwritten.
 - CPUs, frequency policies, and interfaces are matched by ID or name, as in [Convert to new devices](#convert-to-new-devices).
 - The probe converts only when `--interval-ms` and `--points` match the version 1 files. Otherwise it prints `quectop: v1 history has other settings; starting new history`.
-- The original history files stay in place. See [Check the history](../how-to/upgrade.md#check-the-history) before removing them.
+- The original history files stay in place. See [Check your history](../how-to/upgrade.md#check-your-history) before removing them.
 
 A converted replica has no disks. When the upgraded probe tracks a disk, the hub replaces the replica on connection, and the probe resends its own converted history.
 

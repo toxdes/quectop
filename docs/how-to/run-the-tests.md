@@ -1,19 +1,10 @@
 # Run the tests
 
-The tests build their own binaries, run them, and compare the results with fixtures and external suites. Run them from the repository root.
+Run the tests from the root of the repository. They don't touch an installed quectop, except where this page says so.
 
-## Requirements
+## On this machine
 
-| Test | Needs |
-| --- | --- |
-| All | Python 3, [uv](https://docs.astral.sh/uv/), Bun, and a C compiler |
-| `test/abi.py` | Clang, and LLD on your `PATH` or passed with `--linker` |
-| ARM targets | Clang, LLD, `qemu-aarch64`, and `qemu-arm` |
-| `test/crypto.py` | Network access the first time, to download the test vectors into `.build/vectors` |
-| `test/resolve.py` | Unprivileged user namespaces (`unshare -rnm`) |
-| `test/upgrade.py` | An AMD64 host with QEMU, KVM and `ssh`, packages with a newer version than the published ones, and network access |
-
-## Test this machine
+You need Python 3, [uv](https://docs.astral.sh/uv/), [Bun](https://bun.sh), a C compiler, Clang, and LLD.
 
 ```sh
 make
@@ -27,28 +18,21 @@ uv run test/resolve.py
 python3 test/convert.py
 ```
 
-| Script | Checks |
+| Script | What it tests |
 | --- | --- |
-| `test/abi.py` | System calls, file structures, clocks, and polling |
-| `test/cli.py` | As a non-root user, tests isolated enrollment, hidden input, migration, restart rollback and revocation with a test service manager |
-| `test/verify.py` | Packed formats, CPU layouts, dashboard decoding, and the probe's run behavior |
-| `test/services.py` | Service discovery and memory figures, from fixtures and a real process |
-| `test/crypto.py` | The cryptography, against Wycheproof, cacophony, and `noiseprotocol` |
-| `test/hub.py` | A real probe against a real hub, plus rejected keys and bad frames |
-| `test/windows.py` | The Windows probe and hub, on Windows or through Wine. `--managed` installs and removes the real services |
-| `test/macos.py` | Installs and removes the real launchd services with `sudo`, on a disposable Mac only |
-| `test/upgrade.py` | Upgrades the published packages in a Debian or Alpine virtual machine, then reboots it |
-| `test/resolve.py` | Name lookup through `/etc/hosts` and DNS |
-| `test/convert.py` | Version 1 to version 2 history conversion on the probe and the hub, and conversion after a device change |
+| `test/abi.py` | System calls, file structures, clocks, and polling. If LLD is not on your `PATH`, pass it with `--linker`. |
+| `test/verify.py` | Data formats, CPU layouts, dashboard decoding, and the probe's behavior. |
+| `test/cli.py` | The commands, with a stand-in for the service manager. Run it as a normal user. |
+| `test/services.py` | Service discovery and memory figures. |
+| `test/crypto.py` | The cryptography, against [published test vectors](../reference/protocol.md#conformance). It downloads them the first time. |
+| `test/hub.py` | A real probe with a real hub, plus wrong keys and damaged messages. |
+| `test/resolve.py` | Name lookup through `/etc/hosts` and DNS. It needs unprivileged user namespaces. |
+| `test/convert.py` | Conversion of old history, and of history after a hardware change. |
 
-## Test other platforms and upgrades
+## ARM builds
 
-[`platforms.yml`](../../.github/workflows/platforms.yml) runs these tests on disposable GitHub runners when a pull request changes code, tests, packaging or build files. It installs the real services on Apple Silicon, Intel and Windows Server, without testing startup at boot. It also upgrades the published packages on Debian and Alpine and checks that settings, sign-ins, history and the services survive the upgrade and a reboot.
-
-## Test ARM builds
-
-1. Build both ARM releases. See [Build from source](build-from-source.md#cross-compile-for-arm).
-2. Run the tests under QEMU:
+1. [Build both ARM versions](build-from-source.md#cross-compile-for-arm).
+2. Install `qemu-aarch64` and `qemu-arm`, then run:
 
 	```sh
 	LLD=/path/to/ld.lld
@@ -61,9 +45,9 @@ python3 test/convert.py
 	uv run test/hub.py --probe 'qemu-aarch64 dist/quectop-linux-arm64/quectop' --hub 'qemu-aarch64 dist/quectop-linux-arm64/quectop-hub'
 	```
 
-## Test release startup
+## Release builds
 
-Run `test/startup.py` on the two binaries produced by `make release` for each target. Run the AMD64 check on an AMD64 host. The ARM checks use user-mode QEMU when the host architecture differs.
+`test/startup.py` starts the programs that `make release` creates and checks that they work together. Run the AMD64 check on an AMD64 machine. The ARM checks use QEMU when needed.
 
 ```sh
 python3 test/startup.py --target amd64 dist/quectop-linux-amd64
@@ -71,10 +55,49 @@ python3 test/startup.py --target arm64 dist/quectop-linux-arm64
 python3 test/startup.py --target armv6 dist/quectop-linux-armv6
 ```
 
-To test ARM64 kernel page sizes, boot Linux with 4, 16, and 64 KiB pages in turn. You can use `qemu-system-aarch64` with an ARM64 kernel for each size. Run the check from inside each guest with Python 3, `readelf`, `/proc`, and loopback networking available. For example, on the 16 KiB guest:
+ARM64 kernels can use 4, 16, or 64 KiB memory pages. To test each size, start a virtual machine with such a kernel, for example with `qemu-system-aarch64`. The virtual machine needs Python 3 and `readelf`. Inside it, pass the page size in bytes:
 
 ```sh
 python3 test/startup.py --target arm64 --page-size 16384 /path/to/quectop-linux-arm64
 ```
 
-Pass `4096` and `65536` on the other two guests. The test verifies the kernel page size, checks that the probe publishes to the hub, and checks both processes' RELRO and writable mappings.
+## macOS
+
+After `make`, run these on the Mac:
+
+```sh
+python3 test/startup.py --target darwin .
+python3 test/cli.py
+uv run test/hub.py
+```
+
+On Apple Silicon, add `--require-sensors` to the first command to check temperature and frequency too. If you are signed in to the desktop, add `--require-services` to check launchd jobs.
+
+> **Warning:** `test/macos.py` installs and removes the real services with `sudo`. Run it only on a Mac that you can erase.
+
+## Windows
+
+Copy the repository and the programs to the Windows machine, install Python 3, and run:
+
+```powershell
+python test\windows.py C:\path\to\programs --services EventLog,Spooler
+```
+
+Add `--managed` to test the service commands.
+
+> **Warning:** In an administrator window, `--managed` installs and removes the real services. Don't use it on a machine that runs quectop.
+
+## Package upgrades
+
+`test/upgrade.py` installs the published packages in a Debian or Alpine virtual machine, upgrades them to your packages, and restarts the machine. It checks that settings, sign-ins, and history are kept, and that quectop comes back.
+
+You need an AMD64 machine with QEMU, KVM, and `ssh`. Your packages must have a higher version than the published ones.
+
+```sh
+python3 test/upgrade.py debian PACKAGES_DIR
+python3 test/upgrade.py alpine PACKAGES_DIR
+```
+
+## On GitHub
+
+When a pull request changes code, tests, or packaging, [`platforms.yml`](../../.github/workflows/platforms.yml) runs the macOS, Windows, and upgrade tests on GitHub's machines. The macOS and Windows tests there install the real services, but don't restart the machine.

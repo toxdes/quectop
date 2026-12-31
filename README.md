@@ -1,102 +1,79 @@
 # quectop
 
-quectop is a resource monitor for Linux. It records CPU, memory, temperature, network, disk, and service usage, and keeps up to 365 days of history. It is designed for machines with limited memory and storage, such as single-board computers.
+quectop is a small resource monitor for Linux. It records CPU, memory, temperature, network, disk and service usage, keeps up to a year of history, and shows it in a web dashboard. It uses few enough resources to run on a single-board computer.
 
-## Features
+It has two parts:
 
-- Each program is a single static binary. Sampling and replication need no libc, database or extra management daemon.
-- Each device stores its own history. A hub collects copies of the history and serves the dashboard.
-- Connections between devices and the hub are encrypted and authenticated with a per-device key.
-- Supported systems: Linux 5.1 or later on x86-64, 64-bit ARM, and 32-bit ARM (ARMv6 or later).
-- Experimental [macOS builds](docs/how-to/macos.md) support Apple Silicon and Intel, and [Windows builds](docs/how-to/windows.md) support x86-64. One hub can monitor probes from every platform.
-
-## Overview
-
-quectop consists of two programs:
-
-| Program | Role |
-| --- | --- |
-| `quectop` (the probe) | Runs on each monitored machine. It samples the machine every 5 seconds and stores the history on that machine. |
-| `quectop-hub` (the hub) | Runs on one machine. It receives data from all probes and provides the dashboard for a web browser. |
+- **`quectop`**, the probe, runs on every machine you want to monitor. It takes a reading every 5 seconds and stores the history on that machine.
+- **`quectop-hub`**, the hub, runs on one machine. It collects the history from your probes and serves the dashboard.
 
 ```text
 quectop on machine A ─┐
-quectop on machine B ─┼──▶ quectop-hub ──▶ dashboard in a web browser
+quectop on machine B ─┼──▶ quectop-hub ──▶ dashboard in your browser
 quectop on machine C ─┘
 ```
 
-## Installation
+Connections between the probes and the hub are encrypted, and each machine has its own key. If a machine loses its connection to the hub, it keeps recording and catches up later.
 
-If you use quectop 0.1.0, follow the [upgrade guide](docs/how-to/upgrade.md) first.
+## Install
 
-Install the probe on each machine you want to monitor. The hub package also installs the probe on the dashboard host.
+Install the probe on each machine you want to monitor, and the hub on the machine that will serve the dashboard. The hub package includes the probe.
 
-On a new machine, follow the link for your distribution before you run the install command.
+The first time, follow the link for your distribution to add the package repository.
 
 | Distribution | Probe | Hub |
 | --- | --- | --- |
-| [Debian and Ubuntu (APT)](docs/how-to/install.md#debian-and-ubuntu) | `sudo apt install quectop` | `sudo apt install quectop-hub` |
-| [Fedora and RHEL (RPM)](docs/how-to/install.md#fedora-and-rhel) | `sudo dnf install quectop` | `sudo dnf install quectop-hub` |
-| [Arch Linux (AUR)](docs/how-to/install.md#arch-linux) | `yay -S quectop-bin` | `yay -S quectop-bin quectop-hub-bin` |
-| [Alpine Linux (APK)](docs/how-to/install.md#alpine-linux) | `apk add quectop` | `apk add quectop-hub` |
+| [Debian and Ubuntu](docs/how-to/install.md#debian-and-ubuntu) | `sudo apt install quectop` | `sudo apt install quectop-hub` |
+| [Fedora and RHEL](docs/how-to/install.md#fedora-and-rhel) | `sudo dnf install quectop` | `sudo dnf install quectop-hub` |
+| [Arch Linux](docs/how-to/install.md#arch-linux) | `yay -S quectop-bin` | `yay -S quectop-bin quectop-hub-bin` |
+| [Alpine Linux](docs/how-to/install.md#alpine-linux) | `apk add quectop` | `apk add quectop-hub` |
 
-For standalone binaries, [download and verify the archives](docs/how-to/install.md#direct-download). On 32-bit ARM, [build from source](docs/how-to/build-from-source.md#cross-compile-for-arm).
+You can also [download the binaries](docs/how-to/install.md#direct-download) or [build from source](docs/how-to/build-from-source.md).
+
+quectop needs Linux 5.1 or later. Packages are available for x86-64 and 64-bit ARM. For 32-bit ARM, build from source. There are also experimental builds for [macOS](docs/how-to/macos.md) and [Windows](docs/how-to/windows.md).
+
+If you are still on version 0.1.0, read the [upgrade guide](docs/how-to/upgrade.md#from-010) first.
 
 ## Quick start
 
-Use `sudo` to write system settings and manage the packaged services. Omit it when logged in as root. On Linux, the service manager runs the probe as `quectop-probe` and the hub as `quectop-hub`. With [systemd user services](docs/how-to/run-at-boot.md#without-root), use `--user` and run both commands as your own account. Neither program runs as root.
+1. On the hub machine, start the hub and turn on the dashboard:
 
-On the dashboard host, start the hub and enable sign-in.
+	```sh
+	sudo quectop-hub up
+	sudo quectop-hub admin enable
+	```
 
-```sh
-sudo quectop-hub up
-sudo quectop-hub admin enable
-```
+	The second command prints your admin key. Save it in a password manager, because it is shown only once.
 
-Save the admin key in a password manager. Open <http://127.0.0.1:7080/> on the hub. [Register a device in the dashboard](docs/how-to/monitor-another-machine.md#register-a-device-in-the-dashboard) or use the CLI.
+2. Add the first machine to monitor. This example calls it `web1`:
 
-```sh
-sudo quectop-hub add web1
-```
+	```sh
+	sudo quectop-hub add web1
+	```
 
-When prompted, enter the address the probe can reach. The hub listens for authenticated probes on TCP port 7070.
+	quectop asks for the hub's address. Enter a hostname or IP address that `web1` can reach. The hub uses TCP port 7070, so allow it in your firewall.
 
-On `web1`, run the command below and paste only the `qt2_…` token at the hidden prompt. This keeps it out of shell history and process arguments. The token expires after 10 minutes.
+3. `quectop-hub add` prints a command. Run that command on `web1` within 10 minutes.
 
-```sh
-sudo quectop up
-```
+4. On the hub machine, open <http://127.0.0.1:7080/> and sign in with the admin key. `web1` appears in the dashboard.
 
-Run `sudo quectop status` on the probe and check for `connected`. Both services now [start at boot](docs/how-to/run-at-boot.md).
-
-## Guides
-
-| Task | Guide |
-| --- | --- |
-| Install the probe or hub | [Install quectop](docs/how-to/install.md) |
-| Monitor a machine from another machine | [Monitor another machine](docs/how-to/monitor-another-machine.md) |
-| Serve the dashboard over HTTPS with a password | [Serve the dashboard with nginx](docs/how-to/serve-dashboard-with-nginx.md) |
-| Start quectop at boot | [Run quectop at boot](docs/how-to/run-at-boot.md) |
-| Build for ARM | [Build from source](docs/how-to/build-from-source.md) |
-| Reduce writes to flash storage | [Reduce storage writes](docs/how-to/reduce-storage-writes.md) |
-| Report the memory use of system services | [Track service memory](docs/how-to/track-service-memory.md) |
-| Install a new version | [Upgrade quectop](docs/how-to/upgrade.md) |
-| Test a build | [Run the tests](docs/how-to/run-the-tests.md) |
+Both programs now start at boot. To open the dashboard from other computers, [put it behind nginx with HTTPS](docs/how-to/serve-dashboard-with-nginx.md).
 
 ## Documentation
 
-| Document | Content |
-| --- | --- |
-| [How-to guides](docs/how-to/README.md) | Procedures for specific tasks |
-| [Reference](docs/reference/README.md) | Options, files, and protocol messages |
-| [Architecture](docs/architecture.md) | Design of quectop and the reasons for it |
-| [Changelog](CHANGELOG.md) | Changes by release |
-| [Security](SECURITY.md) | How to report a security problem |
-| [Publish a release](docs/how-to/publish-a-release.md) | Build, check, and publish packages |
+- [Monitor another machine](docs/how-to/monitor-another-machine.md)
+- [Run quectop at boot](docs/how-to/run-at-boot.md), change its settings, or run it without root
+- [Serve the dashboard with nginx](docs/how-to/serve-dashboard-with-nginx.md)
+- [Track service memory](docs/how-to/track-service-memory.md)
+- [Upgrade quectop](docs/how-to/upgrade.md)
+- [All how-to guides](docs/how-to/README.md)
+- [Reference](docs/reference/README.md) for every option, file and metric
+- [Architecture](docs/architecture.md), for how quectop works inside
+- [Changelog](CHANGELOG.md)
+
+To report a security problem, see [Security](SECURITY.md).
 
 ## Limitations
 
-- Keep the managed dashboard on loopback and use an HTTPS proxy for remote access. Foreground and static servers bypass managed authentication.
-- History writes skip `fsync` to reduce flash wear. On power loss, history that has not yet been written is lost.
-- Managed services save settings locally. Use `set` to change them. For the list, run `quectop --help` or `quectop-hub --help`.
-- IPv6 link-local addresses with a zone, such as `fe80::1%eth0`, are not supported. The dashboard reuses the saved hub address. Without one, it can detect only IPv4 addresses.
+- By default, you can open the dashboard only on the hub machine itself. To reach it from elsewhere, use a proxy such as nginx.
+- To spare SD cards, quectop does not force every write to disk. If the power fails, you can lose the most recent readings.

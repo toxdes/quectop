@@ -1,8 +1,8 @@
 # quectop probe reference
 
-`quectop` samples one host and keeps that host's history in a data directory. It has no HTTP server and no dashboard. To see the data, stream it to [`quectop-hub`](hub.md).
+`quectop` monitors the machine it runs on and stores the history there. To see the data in a dashboard, connect it to [`quectop-hub`](hub.md).
 
-The commands work on every platform. Paths and metrics here describe Linux. See [macOS](../how-to/macos.md) and [Windows](../how-to/windows.md) for the experimental builds.
+This page describes Linux. The commands are the same on macOS and Windows, but [the metrics](macos-windows.md) and file locations differ.
 
 ## Synopsis
 
@@ -14,28 +14,44 @@ quectop down [--user] [--quiet]
 quectop run [options]
 ```
 
-Run `quectop up` with the single-use token from the hub. Other local users can read a `--token` argument in process listings. Plain `up` prompts without echo and also accepts legacy `qt1_` credentials. Use `--stdin` with a pipe or private file, or [import an existing key](../how-to/upgrade.md). Subsequent `up` commands reuse the saved device key. Use `set --hub HOST:PORT` to move the same identity to another address. `down` retains credentials and history. See [service management](../how-to/run-at-boot.md) for paths and privileges.
+| Command | Description |
+| --- | --- |
+| `status` | Show the service state, connection, and settings. This is the default. Details need administrator rights. |
+| `up` | Start the service now and at every boot. The first time, it needs a token from the hub or an existing key. |
+| `set` | Change saved options. Restarts the service if it is running. |
+| `down` | Stop the service and keep it from starting at boot. Settings, keys, and history stay. |
+| `run` | Run in the foreground, with only the options on the command line. Works without a hub. |
 
-`run` stays in the foreground. It can record locally without a hub. The table lists foreground defaults. Managed services require absolute data and live paths, a hub and a key. Their default system data directory is `/var/lib/quectop-managed`.
+`up` accepts a token in three ways:
+
+- On its own, it asks for the token and does not show what you type. It also accepts older `qt1_` tokens.
+- `--stdin` reads the token from a pipe or a file.
+- `--token TOKEN` takes it from the command line. Other users on the machine can see it in the process list while the command runs.
+
+With `--hub` and `--key-file`, `up` imports an existing key instead.
+
+`--user` manages a service that runs as you instead of a system service. `--quiet` prints only errors. See [Run quectop at boot](../how-to/run-at-boot.md) for accounts and file locations.
 
 ## Options
 
+The defaults are for `run`. Services started with `up` keep their data in `/var/lib/quectop-managed`, and need full paths for `--data-dir` and `--live-dir`.
+
 | Option | Default | Range | Description |
 | --- | --- | --- | --- |
-| `--data-dir DIR` | `$HOME/.local/state/quectop` | | Data directory. Created with missing parents, mode `0755` before umask. |
-| `--live-dir DIR` | the data directory | | Directory for `live.v2.bin` and `disks.v2.bin`. Must exist. Use a RAM-backed directory to save writes to flash storage. |
-| `--interval-ms N` | `5000` | 100–3600000 | Sampling period. |
-| `--publish-ms N` | `30000` | 100–3600000 | Live snapshot period. Service queries and mount checks also run at this period. |
-| `--points N` | `1000` | 16–10000 | Windows per history range. |
-| `--disk-refresh-ms N` | `600000` | 1000–3600000 | Filesystem capacity refresh period. |
+| `--data-dir DIR` | `$HOME/.local/state/quectop` | | Where to store history. Created if missing. |
+| `--live-dir DIR` | the data directory | | Where to store the latest readings, in `live.v2.bin` and `disks.v2.bin`. Must exist. See [Reduce storage writes](../how-to/reduce-storage-writes.md). |
+| `--interval-ms N` | `5000` | 100–3600000 | Time between readings. |
+| `--publish-ms N` | `30000` | 100–3600000 | Time between updates to the hub. Services and mounts are checked at the same time. |
+| `--points N` | `1000` | 16–10000 | Points in each history range. |
+| `--disk-refresh-ms N` | `600000` | 1000–3600000 | Time between checks of free disk space. |
 | `--disk PATH` | all local filesystems | | Report capacity for this mount point only. FUSE mounts such as sshfs are skipped, except `fuseblk`. |
 | `--thermal PATH` | a CPU sensor | | Temperature sensor file, in millidegrees Celsius. See [Temperature](#temperature). |
 | `--interface IF` | device-backed interfaces | | Track only interface `IF`. |
 | `--drive NAME` | internal whole disks | | Track I/O for block device `NAME` only, such as `sda` or `nvme0n1`. |
 | `--services LIST` | none | | Comma-separated system services to report. See [Services](#services). |
-| `--hub HOST:PORT` | off | | Stream to `quectop-hub`. `HOST` is a name, an IPv4 address, or an IPv6 address in brackets, such as `[2001:db8::1]:7070`. |
+| `--hub HOST:PORT` | off | | Send data to this hub. `HOST` is a name, an IPv4 address, or an IPv6 address in brackets, such as `[2001:db8::1]:7070`. |
 | `--key-file FILE` | none | | Private `NAME HEX` file for `run` or initial import with `up`. Requires `--hub`. |
-| `--version`, `-v` | | | Print `quectop 0.2.0` and exit. |
+| `--version`, `-v` | | | Print the version and exit. |
 | `--help` | | | Print usage and exit. |
 
 ## Startup
@@ -67,19 +83,19 @@ The [data formats reference](data-formats.md) describes their layout.
 
 The device layout covers the CPU IDs, the frequency policies, the frequency source, the frequency bit width, the interfaces, and the disks. When it changes, the probe converts history at startup and keeps the old files under `archive/`. `--interval-ms` and `--points` are fixed for a set of history files. A change to either makes startup fail with a configuration mismatch. To change them, use a new data directory.
 
-On SIGTERM, the probe writes buffered completed 1h records before exiting. The current window remains incomplete. History writes skip `fsync`. On power loss, it can lose the summaries in memory, the 1h records that are not yet flushed, and recent writes.
+When you stop the probe, it writes the 1h records it still holds in memory. If the power fails, those records are lost, along with the unfinished window of each range and any writes that the kernel had not finished. The probe does not call `fsync`, to reduce flash wear.
 
 ### Clock changes
 
-History records are stored by wall-clock time. At startup, the probe reads the start time of the newest valid record in each history file. A window that is not newer than that record means that the wall clock has gone back, for example after a boot without a battery-backed clock. The probe does not store such a window while the kernel reports the clock as unsynchronized, so stored history is never overwritten. Live values are still published. When NTP has synchronized the clock, the probe stores every window, even when a stored record is dated later.
+Some machines, such as many single-board computers, start with the wrong time until NTP corrects it. If the clock is behind the newest stored record and is not synchronized yet, the probe keeps showing live values but does not write history. This protects the history from being overwritten. Once the clock is synchronized, the probe writes every window again.
 
 ## Hub connection
 
-With `--hub`, the probe also streams its files to the hub. The probe's own files stay the source of truth, and the hub keeps a replica.
+With `--hub`, the probe also sends its history to the hub, which keeps a copy.
 
 - The probe resolves `HOST` again before every connection. It reads `/etc/hosts` first. It then sends an A or AAAA query over UDP to a `nameserver` from `/etc/resolv.conf`, IPv4 or IPv6, with a 3 s timeout for each one. With no nameserver listed, it uses `127.0.0.1`. The probe does not support search domains or mDNS.
 - A name starts with IPv4. The probe switches to the other family when a lookup finds no address of the current family, or when a connection fails before streaming. It keeps a family that works.
-- `--hub` rejects a URL. Write `hub.example.com:7070`, not `http://hub.example.com:7070`.
+- `--hub` rejects a URL. Write `hub.example.com:7070`, not `http://hub.example.com:7070`. IPv6 link-local addresses with a zone, such as `fe80::1%eth0`, are not supported.
 - After a failed or lost connection, the probe retries after 1 s. Each failure doubles the delay, up to 60 s.
 - The connection and handshake each have a 10 s deadline. The probe waits up to 60 s for RESUME.
 - The probe sets `TCP_USER_TIMEOUT` to 3 × the effective publication period + 60 s. The hub uses the same idle limit. The effective period is `--publish-ms` rounded up to a multiple of `--interval-ms`.

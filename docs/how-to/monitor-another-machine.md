@@ -1,50 +1,98 @@
 # Monitor another machine
 
-Install the [service packages](install.md). Run the following commands with administrative privileges on the indicated machines.
+This guide connects a machine to your hub, so that it shows up in the dashboard. You can add it from the command line or from the dashboard.
+
+Before you start, [install](install.md) `quectop-hub` on the hub machine and `quectop` on the machine you want to monitor.
 
 ## On the hub
 
-```sh
-sudo quectop-hub up
-sudo quectop-hub add web1
-```
+1. If the hub is not running yet, start it:
 
-The first `add` asks for the hub address as reachable from the probe. Enter a hostname, an IPv4 address, or an IPv6 address in brackets, such as `[2001:db8::1]`, optionally with a port. The hub remembers it for later devices. To skip the question, supply `--advertise hub.example.com:7070` to `up` or `add`. Changing the advertised address affects future credentials. Existing probes can use `quectop set --hub HOST:PORT`.
+	```sh
+	sudo quectop-hub up
+	```
 
-The managed listener defaults to `[::]:7070`, which accepts IPv4 and IPv6. Restrict inbound TCP 7070 to the machines or network you expect. The CLI leaves firewall rules alone. New hubs start with an empty allowlist. The managed dashboard on `127.0.0.1:7080` blocks access until you enable it. Use [nginx](serve-dashboard-with-nginx.md) for remote access or disable it with `sudo quectop-hub set --http off`.
+2. Allow TCP port 7070 in the hub's firewall. The machines you monitor need no open ports, because they always connect to the hub.
 
-## Register a device in the dashboard
+3. Add the machine under a name of your choice, such as `web1`:
 
-If you already ran `quectop-hub add`, [run the printed command on the probe](#on-the-probe).
+	```sh
+	sudo quectop-hub add web1
+	```
 
-1. After `quectop-hub up`, run `sudo quectop-hub admin enable` once. Save the printed `qtadmin_` key in a password manager.
-2. Open the hub through [HTTPS](serve-dashboard-with-nginx.md) or at `http://localhost:7080/` on the hub. Sign in with the admin key.
-3. Open **Settings** and select **Add device**. Enter a unique **Device name**, such as `web1`. Check that **Hub address the device connects to** contains the host and port the probe can reach.
-4. Select **Create command**, then **Copy** in the command box. Run it on the probe before the time shown. If the browser blocks copying, copy the selected text manually.
-5. Wait for **Connected**, then select **Open dashboard** or **Done**. Select **Sign out** when you finish.
+	The first time, quectop asks for the hub's address. Enter a hostname or IP address that the other machine can reach. quectop remembers it for next time.
 
-To disconnect a probe, select **Revoke** beside its name in **Settings**. Other probes stay connected. The hub keeps the device's history and reuses it if you register the same ID again.
+The hub prints a command to run on the new machine.
 
 ## On the probe
 
-Run the command from the dashboard or `quectop-hub add` within 10 minutes. Omit `sudo` when logged in as root. On Windows, omit it and use PowerShell as administrator. On a MacBook, [run it with `--user` instead](macos.md#as-yourself).
+Run the command from the hub on the machine you want to monitor. It looks like this:
 
 ```sh
 echo qt2_… | sudo quectop up --stdin
 ```
 
-Anyone with the token can claim the device first. The pipe keeps it out of process listings and audit logs, but shell history may record it. To avoid that too, run `sudo quectop up` and paste only the token at the hidden prompt. For automation, send the output of `quectop-hub add web1 --quiet` through a trusted pipe to `quectop up --stdin`.
+After a few seconds, it prints `Connected to` and the hub's address. The machine now appears in the dashboard, and quectop starts at boot.
 
-The probe generates its own permanent key. If enrollment is interrupted, retry the same command on that probe.
+The `qt2_…` part is a token that works once and expires after 10 minutes. Until you use it, treat it like a password. To keep it out of your shell history, run `sudo quectop up` on its own and paste the token when asked.
 
-To replace a pending invitation, open **Settings** and select **New command** beside the device. If prompted, enter the hub address and select **Create command**. The new command invalidates the old one.
+On a MacBook, [run the command with `--user`](macos.md#as-yourself). On Windows, run it in PowerShell as administrator, without `sudo`.
+
+## Register a device in the dashboard
+
+You can also add machines from the dashboard:
+
+1. Sign in with your admin key. If you don't have one yet, run `sudo quectop-hub admin enable` on the hub machine and save the key it prints.
+2. Open **Settings** and select **Add device**.
+3. Enter a name, and check that the hub address is one the new machine can reach.
+4. Select **Create command**, then **Copy**.
+5. Run the command on the new machine.
+
+When the dashboard shows **Connected**, select **Open dashboard** to see the first readings.
 
 ## Check the connection
 
-Run `sudo quectop status` on the probe and `sudo quectop-hub status` on the hub. Check the advertised hostname, firewall and port if the probe stays disconnected.
+On the monitored machine, run:
+
+```sh
+sudo quectop status
+```
+
+`Connection` should say `connected`. On the hub, `sudo quectop-hub status` lists all your machines.
+
+| Problem | What to do |
+| --- | --- |
+| The probe stays `disconnected` | Check that the hub is running, that the address is right, and that the firewall allows TCP port 7070. The probe keeps trying, so you don't need to restart it. |
+| The hub address is wrong | Run `sudo quectop set --hub HOST:7070` on the probe. For machines you add later, run `sudo quectop-hub set --advertise HOST:7070` on the hub. |
+| The token expired | In **Settings**, select **New command** beside the device. On the command line, run `sudo quectop-hub revoke web1`, then add it again. |
+| The command was interrupted | Run the same command again on the same machine. |
 
 ## Revoke a device
 
-Run `sudo quectop-hub revoke web1`. Revocation removes the key and restarts a running hub to close existing sessions. Other probes reconnect automatically. History remains available. If restart fails, stop or restart the hub before relying on disconnection.
+To disconnect a machine, select **Revoke** beside it in **Settings**, or run this on the hub:
 
-To replace a compromised credential, stop the probe with `down`, move its managed `.keys` and `options` together into private backup storage, then add the device again and run `up` with the original data and sampling options. Keep the same name only for the same device.
+```sh
+sudo quectop-hub revoke web1
+```
+
+The machine is disconnected and cannot connect again. The command also restarts the hub, so your other machines disconnect for a moment. Revoking in the dashboard does not affect them.
+
+The hub keeps the machine's history. If you add the machine back under the same name, the history continues.
+
+If the command ends with `service manager command failed`, the hub did not restart and the machine may still be connected. Restart the hub yourself, for example with `sudo systemctl restart quectop-hub`.
+
+## Replace a device key
+
+If a machine's key may have leaked, give the machine a new one:
+
+1. Revoke the device on the hub, as shown above.
+2. On the machine, stop the probe and move its old key and settings away:
+
+	```sh
+	sudo quectop down
+	sudo mkdir -m 700 /root/quectop-old
+	sudo mv /etc/quectop-managed/.keys /etc/quectop-managed/options /root/quectop-old/
+	```
+
+3. Add the device again on the hub, under the same name.
+4. Run the new command on the machine. If you had changed any settings, add the same options again. You can find them in `/root/quectop-old/options`.

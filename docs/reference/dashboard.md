@@ -1,17 +1,6 @@
 # Dashboard reference
 
-The dashboard is `index.html`, `style.css`, and `app.js` in the hub's data directory. It runs in the browser and decodes the probe's files with `web/codec.js`.
-
-## Data loading
-
-The dashboard reads these files, in order:
-
-1. `hosts.txt`, on every poll, to list the hosts, their connection state, and their available metrics.
-2. `h/ID/live.v2.bin` of each device in the current view, every 15 s while the tab is visible. Polling stops while the tab is hidden.
-3. The history file of the selected range, for each device with a chart in the view, when its live snapshot reports a new committed window.
-4. `h/ID/disks.v2.bin`, for each device with a Disks tile in the view, when its live snapshot reports a new capacity snapshot.
-
-Each of these polling requests uses `cache: 'no-cache'` and times out after 10 s. The dashboard decodes only schema v2. Any other version shows an error.
+This page describes what the dashboard shows and how to use it. To open the dashboard, see the [quick start](../../README.md#quick-start).
 
 ## Views
 
@@ -22,7 +11,7 @@ The view picker in the header lists each device and each saved board.
 | Device | A board of one device's tiles. Without a saved layout it shows a tile for every metric the device reports except OOM kills, which you can add. | `?host=ID` |
 | Board | A named list of tiles. Each tile shows one metric of one device. | `?board=NAME&tiles=ID~METRIC,…`, with `~COL.ROW` after a pinned tile |
 
-Select **Copy link to this view** in the header. A device link identifies the device. A board link includes the tiles and their positions.
+To share what you see, select **Copy link to this view** in the header. The link to a board includes its tiles and their positions.
 
 The metric picker follows the selected device. A device with no swap has no swap tile or RAM chart toggle. CPU and pressure charts include only reported series. Optional sensors appear after their first reading. A missed reading leaves a gap. Offline devices keep their last known metrics.
 
@@ -122,7 +111,7 @@ On Apple Silicon and Windows, the chart averages only the time each core was act
 
 ### Bars mode
 
-Bars use two columns, such as eight rows for 16 cores, and one column on narrow screens. The panel scrolls when there are many CPUs. Bars reuse the latest sample and fetch nothing extra.
+Bars use two columns, such as eight rows for 16 cores, and one column on narrow screens. The panel scrolls when there are many CPUs.
 
 ### Inspect a chart
 
@@ -150,3 +139,14 @@ Available space can be smaller than total minus used, because filesystems reserv
 ## Services panel
 
 In a device view, the **Services** panel appears only when the probe runs with `--services`. It shows PSS by default, then CPU use since the previous snapshot, where 100% is one CPU. The selector switches to **RSS**, **Private**, or **Cgroup**. It offers only the figures that the device reports. **Breakdown** under each name shows every figure. A missing figure shows `-`. See [Track service memory](../how-to/track-service-memory.md).
+
+## Data loading
+
+The dashboard runs in the browser and reads the data files directly. `web/codec.js` decodes them. It reads these files, in order:
+
+1. `hosts.txt`, on every poll, to list the hosts, their connection state, and their available metrics.
+2. `h/ID/live.v2.bin` of each device in the current view, every 15 s while the tab is visible. Polling stops while the tab is hidden.
+3. The history file of the selected range, for each device with a chart in the view, when its live snapshot reports a new committed window.
+4. `h/ID/disks.v2.bin`, for each device with a Disks tile in the view, when its live snapshot reports a new capacity snapshot.
+
+Each of these polling requests uses `cache: 'no-cache'` and times out after 10 s. The dashboard decodes only schema v2. Any other version shows an error.

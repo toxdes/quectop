@@ -1,6 +1,6 @@
 # quectop-hub reference
 
-`quectop-hub` receives probe streams and keeps its data directory as a static website. The site holds the dashboard, a host index, and a copy of each host's files. Any static web server can serve the directory, or the hub can serve it with `--http`.
+`quectop-hub` collects history from your probes and serves the dashboard.
 
 ## Synopsis
 
@@ -15,20 +15,46 @@ quectop-hub down [--user] [--quiet]
 quectop-hub run [options]
 ```
 
-Managed `up` listens on `[::]:7070` for authenticated probes, which also accepts IPv4. On a kernel without IPv6 it listens on `0.0.0.0:7070`. It serves HTTP on `127.0.0.1:7080`. Use `--http off` to disable HTTP and clear CORS. The system data directory defaults to `/var/lib/quectop-hub-managed/site`. Use an absolute path for custom managed storage. See [service management](../how-to/run-at-boot.md).
+| Command | Description |
+| --- | --- |
+| `status` | Show the service state, the settings, and each device's connection. This is the default. |
+| `up` | Start the hub now and at every boot. |
+| `set` | Change saved options. Restarts the hub if it is running. |
+| `add NAME` | Add a device and print the command that connects it. |
+| `revoke NAME` | Remove a device's key and disconnect it. Its history stays. |
+| `admin` | Control access to the dashboard. See [Managed dashboard access](#managed-dashboard-access). |
+| `down` | Stop the hub and keep it from starting at boot. Settings, keys, and history stay. |
+| `run` | Run in the foreground, with only the options on the command line. |
 
-`add` prints a command containing a single-use `qt2_HOST:PORT/NAME/HEX` token. It expires after 10 minutes. Revoke an expired invitation before adding the same name again. The first addition prompts for the advertised address unless supplied. `--quiet` prints only the credential and requires a supplied or saved address. Duplicate names fail. `revoke` removes the key and restarts a running hub to close all sessions. Other probes reconnect. Historical data remains.
+`--user` manages a service that runs as you instead of a system service. See [Run quectop at boot](../how-to/run-at-boot.md) for accounts and file locations.
 
-## Foreground options and defaults
+### Defaults with `up`
+
+- Probes connect on `[::]:7070`, over IPv4 or IPv6. Without IPv6 in the kernel, the hub uses `0.0.0.0:7070`.
+- The dashboard is on `127.0.0.1:7080`. `--http off` turns it off, and also clears `--cors`.
+- Data is in `/var/lib/quectop-hub-managed/site`. A custom `--data-dir` must be a full path.
+- `--keys FILE` imports an existing keys file once, the first time.
+
+### Adding devices
+
+- The token that `add` prints works once and expires after 10 minutes. If it expires, revoke the device and add it again.
+- `--advertise` sets the hub address that the token contains. Without it, `add` uses the saved address, or asks for one the first time. In the dashboard, the address field starts with the saved address. Without one, the hub can detect only an IPv4 address.
+- `--quiet` prints only the token, for use in scripts. It needs a saved address or `--advertise`.
+- A name can be used once. Revoke the old device to use its name again.
+- `revoke` restarts a running hub, so all probes reconnect.
+
+## Options
+
+The defaults are for `run`.
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `--probes IP:PORT` | `127.0.0.1:7070` | Address for probe streams. Write IPv6 in brackets, such as `[::]:7070`, which also accepts IPv4. |
-| `--http IP:PORT` | off | Also serve the data directory over HTTP. See [Built-in HTTP server](#built-in-http-server). |
-| `--cors ORIGIN` | off | In foreground mode, send `Access-Control-Allow-Origin: ORIGIN` on `--http` responses. `ORIGIN` is one origin, such as `https://example.com`, or `*`. Requires `--http`. |
+| `--probes IP:PORT` | `127.0.0.1:7070` | Address that probes connect to. Write IPv6 in brackets, such as `[::]:7070`, which also accepts IPv4. |
+| `--http IP:PORT` | off | Address of the dashboard. See [Built-in HTTP server](#built-in-http-server). |
+| `--cors ORIGIN` | off | Let pages from `ORIGIN` read the data, when the hub runs in the foreground. `ORIGIN` is one origin, such as `https://example.com`, or `*`. Requires `--http`. |
 | `--keys FILE` | `$HOME/.config/quectop-hub/keys` | Device keys file. See [Keys file](#keys-file). |
-| `--data-dir DIR` | `$HOME/.local/state/quectop-hub` | Data directory. Created with missing parents. |
-| `--version`, `-v` | | Print `quectop-hub 0.2.0` and exit. |
+| `--data-dir DIR` | `$HOME/.local/state/quectop-hub` | Where to store history. Created if missing. |
+| `--version`, `-v` | | Print the version and exit. |
 | `--help` | | Print usage and exit. |
 
 ### Exit errors
@@ -54,11 +80,11 @@ NAME HEX
 
 The hub reads the file again on every new connection. An added line works for the next connection, and a deleted line stops the next connection from that device. You do not need to restart the hub.
 
-Use `up --keys /absolute/path` for a one-time import of a private foreground keys file. Managed enrollment rejects malformed lines, zero keys and duplicate names. Managed services always require a registry, including on loopback.
+When you import a keys file with `up --keys`, it can hold up to 64 devices. The import fails if the file has malformed lines, zero keys, or duplicate names. The file must have mode `0600` and must not be a link.
 
-### Foreground access rules
+### Who can connect
 
-The keys file decides which devices may connect:
+A hub started with `up` accepts only the devices you added. With `run`, the keys file decides:
 
 | Keys file | Who may connect |
 | --- | --- |
@@ -70,7 +96,7 @@ The hub refuses a keys file that other users can read. Fix it with `chmod 600 FI
 
 ## Data directory
 
-The data directory is the web root.
+The data directory is a static website, so any web server can serve it. A web server that does so directly skips the hub's sign-in.
 
 | Path | Contents |
 | --- | --- |
@@ -96,16 +122,16 @@ The revision is the first 16 hex characters of a SHA-256 hash. The hash covers e
 
 ## Managed dashboard access
 
-The managed hub denies dashboard access until you run `quectop-hub admin enable`. Each admin command restarts a running hub and briefly disconnects probes. `rotate` and `disable` also sign out all admins.
+When you start the hub with `up`, nobody can open the dashboard until you run `quectop-hub admin enable`. Each admin command restarts a running hub, so probes disconnect for a moment. `rotate` and `disable` also sign out all admins.
 
 | Admin command | Effect |
 | --- | --- |
-| `enable` | Print a new 256-bit admin key once. Restore any previous viewer setting. |
-| `rotate` | Replace a lost or compromised key. This is the only way to change the key. |
+| `enable` | Print a new admin key, once. A viewer password that you set before works again. |
+| `rotate` | Replace a lost or leaked admin key. |
 | `private` | Require sign-in. Keep the existing viewer password, if any. |
-| `disable` | Invalidate the key and block dashboard access. Probe collection continues. |
+| `disable` | Turn off the dashboard. The admin key stops working. The hub keeps collecting data. |
 
-Sign in with the admin key and open **Settings**. Under **Viewer access**, select **Set password** to share monitoring data and boards. Only admins can edit shared boards or manage devices.
+Sign in with the admin key and open **Settings**. Under **Viewer access**, select **Set password** to let other people see the dashboard. Only admins can edit shared boards or manage devices.
 
 | Viewer access | Who can view the dashboard |
 | --- | --- |
@@ -113,21 +139,24 @@ Sign in with the admin key and open **Settings**. Under **Viewer access**, selec
 | Password | Admins and anyone with the viewer password. |
 | Open | Anyone who can reach the hub. Select **Sign in** for admin access. |
 
-Saving an empty password opens public access. A malicious website opened by someone who can reach an Open hub can then read the monitoring data, even on a private network. Set a password to prevent this. The dashboard trims spaces at both ends and warns if the password has fewer than 12 characters. Use up to 128 printable ASCII characters. The prefix `qtadmin_` is reserved.
+> **Warning:** An empty password opens the dashboard to everyone who can reach the hub. Even on a private network, a malicious website can then read your monitoring data through the browser of anyone on that network.
 
-Session cookies last up to 400 days and survive hub restarts. **Sign out** clears the cookie in this browser. Changing the password or turning off viewer access signs out all viewers.
+A password can have up to 128 printable ASCII characters, and cannot start with `qtadmin_`. Spaces at both ends are removed. Use at least 12 characters.
 
-The hub stores the admin key digest in `.admin` and a salted Argon2id verifier or `open` in `.devices/.viewer`. It derives cookies from the verifiers and keeps no session list.
+You stay signed in for up to 400 days, even if the hub restarts. **Sign out** signs out this browser only. Changing the password or turning off viewer access signs out all viewers.
+
+The hub stores the admin key digest in `.admin` and a salted Argon2id verifier or `open` in `.devices/.viewer`. It derives cookies from these and keeps no list of sessions. If you change the log format of a proxy, don't log cookies or the `X-Quectop-Key` header.
 
 ## Built-in HTTP server
 
-`--http` starts a minimal static file server for the data directory.
+`--http` serves the dashboard and the files in the data directory.
 
 | Property | Behavior |
 | --- | --- |
 | Methods | `GET` and `HEAD` for files. The managed hub also accepts same-origin `POST` requests for sessions, boards, and devices. |
 | Connections | One response for each connection, after which the server closes the connection. The request must arrive within 10 s. |
-| Security | Managed access controls apply only to the built-in managed server. Foreground mode has no login. Both modes need a proxy for remote HTTPS. See [Serve the dashboard with nginx](../how-to/serve-dashboard-with-nginx.md). |
+| Sign-in | Required when the hub was started with `up`. There is none with `run`. |
+| HTTPS | Not supported. Use a proxy, as in [Serve the dashboard with nginx](../how-to/serve-dashboard-with-nginx.md). |
 
 The server maps these paths to files.
 
